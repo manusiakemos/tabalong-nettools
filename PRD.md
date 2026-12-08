@@ -21,7 +21,7 @@ Keputusan stack: Tauri 2 untuk shell dan build lintas platform, Rust untuk selur
 
 ## Latar belakang dan tujuan
 
-Alat diagnostik jaringan seperti iNetTools Pro adalah aplikasi pihak ketiga dan di luar kendali Diskominfo. Tabalong NetTools menyatukan alat-alat itu dalam satu aplikasi yang dikelola sendiri, tanpa mengirim data target atau riwayat pengecekan ke layanan luar. Ini sejalan dengan prinsip kedaulatan data (UU PDP dan SPBE).
+Alat diagnostik jaringan seperti iNetTools Pro adalah aplikasi pihak ketiga dan di luar kendali Diskominfo. Tabalong NetTools menyatukan alat-alat itu dalam satu aplikasi yang dikelola sendiri, tanpa mengirim riwayat pengecekan ke layanan luar; satu-satunya pengiriman keluar adalah alamat IP publik untuk bendera negara, yang bisa dimatikan. Ini sejalan dengan prinsip kedaulatan data (UU PDP dan SPBE).
 
 ### Tujuan v1
 
@@ -59,7 +59,7 @@ Versi 1 mencakup sembilan modul alat jaringan dan penyimpanan lokal.
 
 | Kategori | Isi |
 |---|---|
-| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, My Server List, Recent Tasks; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
+| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, My Server List, Recent Tasks; bendera negara IP; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
 | Ditunda (v1.x) | SSH, SNMP, enkripsi database lokal (SQLCipher) |
 | Di luar lingkup | Server Monitor dan notifikasi status server; login SSO, preset server Pemkab, dan sinkron daftar server; backend; Speed Test; pemindaian jaringan milik pihak lain tanpa izin; serangan atau pengujian penetrasi otomatis; packet capture; VPN |
 
@@ -76,6 +76,7 @@ Setiap modul berjalan sebagai tugas (task) yang bisa dibatalkan, hasilnya tampil
 | DNS Lookup | Record A, AAAA, CNAME, MX, NS, TXT, SOA, PTR; pilih resolver (sistem, 1.1.1.1, 8.8.8.8, atau resolver kustom) | Menampilkan TTL dan waktu respons; resolver kustom bisa disimpan |
 | Port Scan | Pindai TCP connect pada satu port, rentang, atau preset (web, mail, database, remote access); deteksi layanan umum dan banner grabbing; konkurensi dan timeout bisa diatur | Status terbuka, tertutup, atau tersaring per port; progres dan estimasi sisa waktu tampil; bisa dibatalkan; hasil bisa diekspor |
 | Whois | Data domain dan IP; otomatis memilih server whois yang sesuai; mengikuti rujukan registrar | Teks mentah dan ringkasan (registrar, tanggal kedaluwarsa, name server) |
+| Bendera negara IP | Bendera negara di samping alamat IP publik (Ping, Trace Route, DNS, Port Scan, Whois) lewat API geolokasi online api.country.is; bisa dimatikan di Pengaturan | IP privat, loopback, link-local, CGNAT, dan multicast tidak pernah dikirim; kegagalan API tidak mengganggu alat |
 | Telnet | Koneksi TCP interaktif ke host dan port (bawaan 23) dengan terminal bergaya xterm; negosiasi opsi Telnet dasar; juga berfungsi sebagai uji koneksi port mentah | Input dan output waktu nyata; salin dan tempel; peringatan bahwa Telnet tidak terenkripsi muncul sebelum terhubung; sesi bisa disimpan ke log |
 | LAN Scan | Temukan perangkat aktif di subnet saat ini lewat ping sweep dan mDNS; tampilkan IP, nama host, dan MAC bila platform mengizinkan | Minta izin jaringan lokal di iOS; subnet terdeteksi otomatis |
 | My Server List | Simpan server (nama, host, port, grup, catatan, tag); impor dan ekspor CSV atau JSON; jalankan semua alat dari satu entri | Data tersimpan lokal; urutan dan grup bisa diubah |
@@ -89,10 +90,10 @@ Ekspor hasil ke teks, CSV, atau PDF untuk laporan.
 
 | Area | Kebutuhan |
 |---|---|
-| Privasi dan kedaulatan data | Tanpa telemetri atau analitik pihak ketiga; semua hasil tugas dan daftar server disimpan lokal di perangkat; tidak ada data target yang dikirim ke server luar |
+| Privasi dan kedaulatan data | Tanpa telemetri atau analitik pihak ketiga; semua hasil tugas dan daftar server disimpan lokal di perangkat; satu-satunya data yang keluar adalah alamat IP publik yang dikirim ke api.country.is untuk bendera negara, dan fitur ini bisa dimatikan |
 | Keamanan data | Database SQLite biasa (tanpa enkripsi tingkat aplikasi) di direktori data aplikasi yang dilindungi OS (iOS Data Protection, Android file-based encryption, profil pengguna di desktop); aplikasi tidak menyimpan kredensial; SQLCipher bisa ditambahkan di v1.x |
 | Penggunaan yang sah | Peringatan penggunaan pada peluncuran pertama; batas konkurensi Port Scan dan LAN Scan secara bawaan; Telnet menampilkan peringatan bahwa lalu lintas tidak terenkripsi |
-| Kepatuhan | Selaras dengan UU PDP dan ketentuan SPBE; kebijakan privasi singkat di aplikasi dan di halaman toko yang menyatakan data disimpan lokal tanpa enkripsi tingkat aplikasi |
+| Kepatuhan | Selaras dengan UU PDP dan ketentuan SPBE; kebijakan privasi singkat di aplikasi dan di halaman toko yang menyatakan data disimpan lokal tanpa enkripsi tingkat aplikasi, serta IP publik dikirim ke api.country.is bila bendera negara aktif |
 | Performa | Antarmuka tetap responsif saat tugas berjalan (tugas di runtime async terpisah); pembatalan tugas kurang dari 1 detik; Port Scan tidak menghabiskan baterai atau menahan layar menyala tanpa izin |
 | Offline | Aplikasi terbuka dan menampilkan riwayat tanpa koneksi; alat yang butuh jaringan menampilkan pesan jelas |
 | Aksesibilitas dan UI | Tema terang dan gelap; ukuran teks mengikuti sistem; bahasa Indonesia dan Inggris; target sentuh minimal 44 px di mobile |
@@ -202,6 +203,7 @@ Uji tertutup Google Play (minimal 12 penguji, 14 hari) dimulai di akhir M2 agar 
 | Penyalahgunaan Port Scan oleh pengguna publik terhadap jaringan pihak lain | Risiko hukum dan reputasi | Peringatan penggunaan, batas konkurensi bawaan, tanpa fitur serangan |
 | Database lokal tanpa enkripsi tingkat aplikasi | Daftar server bisa terbaca bila perangkat dibobol | Andalkan perlindungan data OS; aplikasi tidak menyimpan kredensial; kebijakan privasi menyatakannya dengan jujur; SQLCipher di v1.x |
 | Akun toko personal: nama penjual yang tampil adalah nama pribadi, bukan Pemkab | Pengguna bisa salah mengira status aplikasi; tanggung jawab penerbit ada di nama pribadi | Deskripsi toko menyatakan status aplikasi dengan jelas; kebijakan privasi disiapkan; akun bisa dipindah ke organisasi nanti bila diperlukan |
+| Bendera negara IP memakai API pihak ketiga (api.country.is) | IP publik target diketahui pihak luar; layanan bisa lambat, membatasi laju, atau berhenti | Hanya IP publik, bisa dimatikan di Pengaturan, cache di memori, kegagalan diabaikan tanpa mengganggu alat; dinyatakan di kebijakan privasi |
 | Telnet tidak terenkripsi | Kredensial bisa terbaca di jaringan | Peringatan sebelum terhubung; SSH direncanakan di v1.x |
 | Akun Google Play personal yang dibuat setelah 13 November 2023 wajib uji tertutup dengan minimal 12 penguji selama 14 hari berturut-turut sebelum bisa mengajukan produksi | Rilis Android publik tertunda minimal 14 hari bila uji terlambat dimulai | Daftar akun sekarang; mulai uji tertutup di akhir M2 dengan 15 sampai 20 penguji; uji berjalan bersamaan dengan M3 |
 | Toko aplikasi bisa menolak atau meninjau ketat alat pemindai port dan LAN | Rilis publik tertunda atau ditolak | Deskripsi toko menjelaskan penggunaan sah; peringatan penggunaan; hanya TCP connect dan ping, tanpa fitur serangan |
@@ -217,6 +219,7 @@ Keputusan berasal dari Hafiz; asumsi dibuat agar rencana lengkap dan bisa diubah
 | Fitur internal Pemkab | Login SSO, preset server Pemkab, backend, dan Speed Test dihapus; aplikasi murni alat publik | Keputusan |
 | Stack UI | Vue 3 + Vite tanpa Nuxt | Keputusan |
 | Penyimpanan lokal | SQLite biasa di v1; SQLCipher ditunda ke v1.x | Keputusan |
+| Bendera negara IP | Lewat API online api.country.is (bukan database offline), dengan sakelar untuk mematikannya | Keputusan |
 | Akun toko aplikasi | Akun Apple Developer personal (non-organisasi) | Keputusan |
 | Akun Google Play | Akun pengembang personal, sama seperti Apple | Keputusan |
 | Jenis rilis | Publik di toko aplikasi, bukan internal | Asumsi dari keputusan di atas |

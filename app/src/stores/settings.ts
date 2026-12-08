@@ -1,0 +1,128 @@
+import { defineStore } from 'pinia'
+import { reactive, ref, watch } from 'vue'
+import { isTauri, settingSet, settingsGet } from '@/lib/ipc'
+import { setLocale, type Locale } from '@/i18n'
+
+export type Theme = 'system' | 'light' | 'dark'
+
+export interface Settings {
+  theme: Theme
+  locale: Locale
+  /** system | cloudflare | google | <ip> */
+  dnsResolver: string
+  customResolvers: string[]
+  portscanConcurrency: number
+  lanscanConcurrency: number
+  retentionDays: number
+  retentionMax: number
+  acceptedTerms: boolean
+  /** Look up the country of public IPs via api.country.is (default on) */
+  ipFlags: boolean
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  theme: 'system',
+  locale: 'id',
+  dnsResolver: 'system',
+  customResolvers: [],
+  portscanConcurrency: 100,
+  lanscanConcurrency: 64,
+  retentionDays: 30,
+  retentionMax: 500,
+  acceptedTerms: false,
+  ipFlags: true,
+}
+
+const LS_KEY = 'nettools.settings.dev'
+
+function parse(raw: Record<string, string>): Partial<Settings> {
+  const out: Partial<Settings> = {}
+  const num = (v: string | undefined) => {
+    const n = Number(v)
+    return v !== undefined && v !== '' && Number.isFinite(n) && n > 0 ? n : undefined
+  }
+  if (raw.theme === 'system' || raw.theme === 'light' || raw.theme === 'dark') out.theme = raw.theme
+  if (raw.locale === 'id' || raw.locale === 'en') out.locale = raw.locale
+  if (raw.dnsResolver) out.dnsResolver = raw.dnsResolver
+  if (raw.customResolvers) {
+    try {
+      const arr = JSON.parse(raw.customResolvers)
+      if (Array.isArray(arr)) out.customResolvers = arr.filter((x) => typeof x === 'string')
+    } catch {
+      /* ignore malformed value */
+    }
+  }
+  out.portscanConcurrency = num(raw.portscanConcurrency)
+  out.lanscanConcurrency = num(raw.lanscanConcurrency)
+  out.retentionDays = num(raw.retentionDays)
+  out.retentionMax = num(raw.retentionMax)
+  out.acceptedTerms = raw.acceptedTerms === '1'
+  // Missing key = on; only an explicit "0" turns it off.
+  out.ipFlags = raw.ipFlags !== '0'
+  for (const k of Object.keys(out) as (keyof Settings)[]) if (out[k] === undefined) delete out[k]
+  return out
+}
+
+function serialize<K extends keyof Settings>(key: K, value: Settings[K]): string {
+  if (key === 'customResolvers') return JSON.stringify(value)
+  if (key === 'acceptedTerms' || key === 'ipFlags') return value ? '1' : '0'
+  return String(value)
+}
+
+export const useSettingsStore = defineStore('settings', () => {
+  const values = reactive<Settings>({ ...DEFAULT_SETTINGS, customResolvers: [] })
+  const loaded = ref(false)
+  const systemDark = ref(window.matchMedia('(prefers-color-scheme: dark)').matches)
+
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+    systemDark.value = e.matches
+  })
+
+  function applyTheme() {
+    const dark = values.theme === 'dark' || (values.theme === 'system' && systemDark.value)
+    document.documentElement.classList.toggle('dark', dark)
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+  }
+
+  watch([() => values.theme, systemDark], applyTheme, { immediate: true })
+  watch(() => values.locale, (l) => setLocale(l), { immediate: true })
+
+  async function load() {
+    let raw: Record<string, string> = {}
+    try {
+      raw = isTauri() ? await settingsGet() : JSON.parse(localStorage.getItem(LS_KEY) ?? '{}')
+    } catch (e) {
+      console.warn('settings_get failed', e)
+    }
+    Object.assign(values, parse(raw))
+    loaded.value = true
+  }
+
+  async function set<K extends keyof Settings>(key: K, value: Settings[K]) {
+    values[key] = value
+    const str = serialize(key, value)
+    if (isTauri()) {
+      await settingSet(key, str)
+    } else {
+      const raw = JSON.parse(localStorage.getItem(LS_KEY) ?? '{}')
+      raw[key] = str
+      localStorage.setItem(LS_KEY, JSON.stringify(raw))
+    }
+  }
+
+  async function addCustomResolver(ip: string) {
+    const v = ip.trim()
+    if (!v || values.customResolvers.includes(v)) return
+    await set('customResolvers', [...values.customResolvers, v])
+  }
+
+  async function removeCustomResolver(ip: string) {
+    await set(
+      'customResolvers',
+      values.customResolvers.filter((r) => r !== ip),
+    )
+    if (values.dnsResolver === ip) await set('dnsResolver', 'system')
+  }
+
+  return { values, loaded, load, set, addCustomResolver, removeCustomResolver }
+})

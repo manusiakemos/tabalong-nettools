@@ -1,0 +1,368 @@
+//! Finds active devices on the local subnet with a ping + TCP sweep and mDNS.
+//!
+//! Items are upserts keyed by `ip`: a host may be emitted again when its
+//! hostname, MAC or mDNS services become known.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::time::{Duration, Instant};
+
+use futures::StreamExt;
+use futures::future::select_ok;
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
+
+use crate::icmp::{self, Probe, ReplyKind};
+use crate::netinfo::{self, hosts, parse_cidr};
+use crate::util::{self, TcpOutcome, ms};
+use crate::{CancellationToken, Ctx, Error, Result};
+
+/// Ports that most devices answer on (open or RST), including iOS devices.
+const PROBE_PORTS: &[u16] = &[80, 443, 22, 445, 139, 62078, 8080, 554, 53];
+
+const MDNS_TYPES: &[&str] = &[
+    "_http._tcp.local.",
+    "_https._tcp.local.",
+    "_workstation._tcp.local.",
+    "_device-info._tcp.local.",
+    "_ssh._tcp.local.",
+    "_smb._tcp.local.",
+    "_afpovertcp._tcp.local.",
+    "_ipp._tcp.local.",
+    "_printer._tcp.local.",
+    "_pdl-datastream._tcp.local.",
+    "_airplay._tcp.local.",
+    "_raop._tcp.local.",
+    "_googlecast._tcp.local.",
+    "_spotify-connect._tcp.local.",
+    "_hap._tcp.local.",
+    "_companion-link._tcp.local.",
+    "_homekit._tcp.local.",
+];
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LanScanParams {
+    /// Empty = detect from the primary interface.
+    pub cidr: Option<String>,
+    pub timeout_ms: u64,
+    pub concurrency: usize,
+    pub mdns: bool,
+    pub resolve_names: bool,
+}
+
+impl Default for LanScanParams {
+    fn default() -> Self {
+        Self {
+            cidr: None,
+            timeout_ms: 800,
+            concurrency: 64,
+            mdns: true,
+            resolve_names: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LanHost {
+    pub ip: String,
+    pub hostname: Option<String>,
+    pub mac: Option<String>,
+    pub rtt_ms: Option<f64>,
+    pub sources: Vec<String>,
+    pub services: Vec<String>,
+    pub is_self: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanScanSummary {
+    pub subnet: String,
+    pub scanned: usize,
+    pub found: usize,
+    pub elapsed_ms: f64,
+}
+
+struct MdnsHit {
+    ip: Ipv4Addr,
+    host: String,
+    service: String,
+}
+
+fn pretty_service(ty: &str) -> String {
+    ty.trim_end_matches(".local.")
+        .trim_end_matches("._tcp")
+        .trim_end_matches("._udp")
+        .trim_start_matches('_')
+        .to_string()
+}
+
+fn start_mdns(cancel: CancellationToken, duration: Duration, tx: mpsc::UnboundedSender<MdnsHit>) -> Result<()> {
+    let daemon = mdns_sd::ServiceDaemon::new().map_err(|e| Error::Other(format!("mDNS: {e}")))?;
+    let mut receivers = Vec::new();
+    for ty in MDNS_TYPES {
+        if let Ok(rx) = daemon.browse(ty) {
+            receivers.push(rx);
+        }
+    }
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + duration;
+        while Instant::now() < deadline && !cancel.is_cancelled() {
+            let mut idle = true;
+            for rx in &receivers {
+                while let Ok(event) = rx.try_recv() {
+                    idle = false;
+                    if let mdns_sd::ServiceEvent::ServiceResolved(info) = event {
+                        for addr in &info.addresses {
+                            if let IpAddr::V4(ip) = addr.to_ip_addr() {
+                                let _ = tx.send(MdnsHit {
+                                    ip,
+                                    host: info.host.trim_end_matches('.').to_string(),
+                                    service: pretty_service(&info.ty_domain),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            if idle {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        if let Ok(done) = daemon.shutdown() {
+            let _ = done.recv_timeout(Duration::from_secs(1));
+        }
+    });
+    Ok(())
+}
+
+async fn probe_host(
+    ip: Ipv4Addr,
+    ports: &[u16],
+    timeout: Duration,
+    use_icmp: bool,
+    cancel: CancellationToken,
+) -> Option<(Duration, &'static str)> {
+    let icmp_fut = {
+        let cancel = cancel.clone();
+        async move {
+            if !use_icmp {
+                return None;
+            }
+            let probe = Probe {
+                ip: IpAddr::V4(ip),
+                ttl: None,
+                size: 16,
+                timeout,
+                ident: icmp::next_ident(),
+                seq: 1,
+            };
+            match icmp::probe_async(probe, &cancel).await {
+                Ok(Some(r)) if r.kind == ReplyKind::Echo => Some((r.rtt, "icmp")),
+                _ => None,
+            }
+        }
+    };
+    let tcp_fut = async move {
+        let probes = ports.iter().map(|&port| {
+            let cancel = cancel.clone();
+            Box::pin(async move {
+                match util::tcp_probe(SocketAddr::new(IpAddr::V4(ip), port), timeout, &cancel).await {
+                    TcpOutcome::Open(rtt, _) | TcpOutcome::Refused(rtt) => Ok(rtt),
+                    _ => Err(()),
+                }
+            })
+        });
+        select_ok(probes).await.ok().map(|(rtt, _)| (rtt, "tcp"))
+    };
+    tokio::pin!(icmp_fut, tcp_fut);
+    tokio::select! {
+        a = &mut icmp_fut => match a { Some(hit) => Some(hit), None => tcp_fut.await },
+        b = &mut tcp_fut => match b { Some(hit) => Some(hit), None => icmp_fut.await },
+    }
+}
+
+fn push_unique(list: &mut Vec<String>, value: &str) -> bool {
+    if list.iter().any(|v| v == value) {
+        false
+    } else {
+        list.push(value.to_string());
+        true
+    }
+}
+
+pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
+    let own: Vec<(Ipv4Addr, u8)> = netinfo::interfaces()
+        .iter()
+        .filter_map(|i| Some((i.ip.parse().ok()?, i.prefix)))
+        .collect();
+    let (net, prefix) = match p.cidr.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(c) => {
+            let (net, prefix) = parse_cidr(c).map_err(Error::InvalidParams)?;
+            if prefix < 20 {
+                return Err(Error::InvalidParams("subnet too large, use /20 or smaller".into()));
+            }
+            (net, prefix)
+        }
+        None => {
+            let (ip, prefix) = *own
+                .first()
+                .ok_or_else(|| Error::Other("no IPv4 network found; connect to Wi-Fi or LAN first".into()))?;
+            if prefix < 24 {
+                ctx.log(format!("network is /{prefix}; scanning the /24 around {ip}"));
+                (netinfo::network_of(ip, 24), 24)
+            } else {
+                (netinfo::network_of(ip, prefix), prefix)
+            }
+        }
+    };
+    let subnet = format!("{net}/{prefix}");
+    let targets = hosts(net, prefix);
+    let total = targets.len();
+    let timeout = Duration::from_millis(p.timeout_ms.clamp(100, 5000));
+    // Each host uses one ICMP socket plus one TCP socket per probe port, so
+    // the host concurrency is capped to keep the total under ~650 sockets.
+    let concurrency = p.concurrency.clamp(1, 64);
+    let use_icmp = icmp::available(IpAddr::V4(net));
+    if !use_icmp {
+        ctx.log("ICMP not available; using TCP probes only");
+    }
+    let started = Instant::now();
+    let mut found: BTreeMap<Ipv4Addr, LanHost> = BTreeMap::new();
+
+    let (mdns_tx, mut mdns_rx) = mpsc::unbounded_channel();
+    if p.mdns {
+        let window = Duration::from_secs(4).max(timeout * (total as u32 / concurrency as u32 + 1));
+        if let Err(e) = start_mdns(ctx.cancel.clone(), window, mdns_tx) {
+            ctx.log(format!("{e}; continuing without mDNS"));
+        }
+    } else {
+        drop(mdns_tx);
+    }
+
+    let resolve = p.resolve_names;
+    let cancel = ctx.cancel.clone();
+    let own_ips: BTreeSet<Ipv4Addr> = own.iter().map(|(ip, _)| *ip).collect();
+    let mut sweep = futures::stream::iter(targets)
+        .map(|ip| {
+            let cancel = cancel.clone();
+            let is_self = own_ips.contains(&ip);
+            async move {
+                let hit = if is_self {
+                    Some((Duration::ZERO, "self"))
+                } else {
+                    probe_host(ip, PROBE_PORTS, timeout, use_icmp, cancel.clone()).await
+                };
+                let hostname = match (hit, resolve) {
+                    (Some(_), true) => util::reverse_name(IpAddr::V4(ip), Duration::from_millis(1200), &cancel).await,
+                    _ => None,
+                };
+                (ip, hit, hostname, is_self)
+            }
+        })
+        .buffer_unordered(concurrency);
+
+    let mut done = 0usize;
+    let mut sweep_done = false;
+    let mut mdns_open = p.mdns;
+    let mut last_progress = Instant::now();
+    while !(sweep_done && !mdns_open) {
+        tokio::select! {
+            next = sweep.next(), if !sweep_done => match next {
+                Some((ip, hit, hostname, is_self)) => {
+                    done += 1;
+                    if let Some((rtt, source)) = hit {
+                        let host = found.entry(ip).or_insert_with(|| LanHost { ip: ip.to_string(), ..Default::default() });
+                        host.rtt_ms = Some(ms(rtt));
+                        host.is_self = is_self;
+                        push_unique(&mut host.sources, source);
+                        if host.hostname.is_none() {
+                            host.hostname = hostname;
+                        }
+                        ctx.item(&*host);
+                    }
+                    if last_progress.elapsed() >= Duration::from_millis(150) || done == total {
+                        last_progress = Instant::now();
+                        let elapsed = started.elapsed().as_millis() as u64;
+                        let eta = (done > 0).then(|| elapsed * (total - done) as u64 / done as u64);
+                        ctx.progress(done as u64, total as u64, eta);
+                    }
+                }
+                None => sweep_done = true,
+            },
+            hit = mdns_rx.recv(), if mdns_open => match hit {
+                Some(hit) => {
+                    let in_subnet = netinfo::network_of(hit.ip, prefix) == net;
+                    if in_subnet {
+                        let host = found.entry(hit.ip).or_insert_with(|| LanHost { ip: hit.ip.to_string(), ..Default::default() });
+                        let mut changed = push_unique(&mut host.sources, "mdns");
+                        changed |= push_unique(&mut host.services, &hit.service);
+                        if host.hostname.is_none() && !hit.host.is_empty() {
+                            host.hostname = Some(hit.host);
+                            changed = true;
+                        }
+                        if changed {
+                            ctx.item(&*host);
+                        }
+                    }
+                }
+                None => mdns_open = false,
+            },
+            _ = ctx.cancel.cancelled() => break,
+        }
+    }
+
+    if !ctx.is_cancelled() && netinfo::ARP_SUPPORTED {
+        let arp = tokio::task::spawn_blocking(netinfo::arp_table)
+            .await
+            .unwrap_or_default();
+        for (ip, host) in found.iter_mut() {
+            if host.mac.is_none()
+                && let Some(mac) = arp.get(ip)
+            {
+                host.mac = Some(mac.clone());
+                ctx.item(&*host);
+            }
+        }
+    }
+
+    Ok(LanScanSummary {
+        subnet,
+        scanned: done,
+        found: found.len(),
+        elapsed_ms: ms(started.elapsed()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_names() {
+        assert_eq!(pretty_service("_googlecast._tcp.local."), "googlecast");
+        assert_eq!(pretty_service("_ipp._tcp.local."), "ipp");
+    }
+
+    #[tokio::test]
+    async fn probe_detects_listening_localhost() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let _ = listener.accept().await;
+            }
+        });
+        let ports = [port];
+        let hit = probe_host(
+            Ipv4Addr::LOCALHOST,
+            &ports,
+            Duration::from_millis(500),
+            false,
+            CancellationToken::new(),
+        )
+        .await;
+        assert_eq!(hit.map(|(_, source)| source), Some("tcp"));
+    }
+}

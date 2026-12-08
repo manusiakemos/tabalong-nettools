@@ -1,0 +1,45 @@
+# Tabalong NetTools
+
+Alat diagnostik jaringan untuk iOS, Android, Windows, dan macOS: Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, My Server List, dan Recent Tasks. Lihat [PRD.md](PRD.md) untuk lingkup produk dan [docs/ipc.md](docs/ipc.md) untuk kontrak UI dan backend.
+
+## Struktur
+
+| Path | Isi |
+|---|---|
+| `crates/netkit` | Semua logika jaringan dalam Rust, tanpa ketergantungan pada Tauri. Setiap alat adalah `async fn` yang menerima parameter dan `Ctx` (pembatalan dan event sink). |
+| `src-tauri` | Shell Tauri 2: perintah `task_start`/`task_cancel`/`task_input`, SQLite (riwayat, server, pengaturan), proyek iOS/Android di `gen/`. |
+| `app` | UI Vue 3 + Vite + TypeScript, Tailwind, komponen gaya shadcn-vue, Pinia, vue-i18n (id/en), xterm.js. |
+
+## Menjalankan
+
+Kebutuhan: Rust stable, Bun, dan prasyarat Tauri 2 untuk platform tujuan (Xcode untuk iOS/macOS, Android SDK + NDK untuk Android).
+
+```sh
+bun install              # CLI Tauri di root
+(cd app && bun install)  # dependensi UI
+
+bun run tauri dev                  # desktop
+bun run tauri ios dev              # simulator atau perangkat iOS
+bun run tauri android dev          # emulator atau perangkat Android
+bun run tauri build                # installer desktop
+```
+
+Untuk Android, set `NDK_HOME` ke folder NDK yang terpasang.
+
+## Pemeriksaan
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+(cd app && bun run build)          # vue-tsc + vite build
+```
+
+CI (`.github/workflows/ci.yml`) menjalankan semuanya di Linux, plus clippy dan test `netkit` di Windows.
+
+## Catatan platform
+
+- **Ping dan Trace Route** memakai socket ICMP datagram tanpa root (macOS, iOS, Linux, Android) atau `IcmpSendEcho` (Windows, IPv4). Bila ICMP tidak tersedia, Ping otomatis beralih ke TCP ping.
+- **LAN Scan** memakai ping sweep, probe TCP, dan mDNS. MAC hanya tersedia di desktop (tabel ARP). Di iOS, mDNS lewat socket multicast butuh entitlement `com.apple.developer.networking.multicast` dari Apple. Tanpa entitlement itu, LAN Scan tetap berjalan, tapi tanpa mDNS.
+- **Bendera negara IP** memanggil `https://api.country.is` dari UI, hanya untuk IP publik, dan bisa dimatikan di Pengaturan.
+- **Penyimpanan**: SQLite biasa di direktori data aplikasi (tanpa enkripsi tingkat aplikasi di v1).
