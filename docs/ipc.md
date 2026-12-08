@@ -1,0 +1,63 @@
+# Kontrak IPC (UI Vue <-> src-tauri <-> netkit)
+
+Semua nama field JSON memakai camelCase. Tipe TypeScript yang sama ada di `app/src/lib/ipc.ts`.
+
+## Tugas (task)
+
+```
+invoke('task_start', { kind, target, params, onEvent: Channel<TaskEvent> }) -> string  // taskId
+invoke('task_cancel', { taskId }) -> void
+invoke('task_input', { taskId, data: number[] }) -> void   // hanya Telnet: byte dari terminal
+```
+
+`kind`: `ping | traceroute | dns | portscan | whois | telnet | lanscan`.
+`target`: teks bebas untuk Recent Tasks (biasanya host).
+
+### TaskEvent (`type` sebagai tag)
+
+| type | field | arti |
+|---|---|---|
+| `started` | `taskId` | tugas mulai |
+| `item` | `data` | satu hasil bertahap, bentuknya per alat (lihat bawah) |
+| `progress` | `done`, `total`, `etaMs` (nullable) | progres (Port Scan, LAN Scan) |
+| `log` | `message` | pesan info (mis. "ICMP ditolak, beralih ke TCP ping") |
+| `output` | `data: number[]` | byte mentah dari server Telnet |
+| `finished` | `status: ok/cancelled/error`, `summary` (nullable), `error` (nullable) | tugas selesai |
+
+### Parameter, item, dan ringkasan per alat
+
+| Alat | params | item.data | summary |
+|---|---|---|---|
+| ping | `host, count (0 = terus), intervalMs, size, timeoutMs, mode: auto/icmp/tcp, tcpPort` | `seq, ip, method: icmp/tcp, ok, rttMs?, ttl?, bytes?` | `ip, method, sent, received, lossPct, minMs?, avgMs?, maxMs?, jitterMs?` |
+| traceroute | `host, maxHops, timeoutMs, probes` | `ttl, ip?, hostname?, rttsMs: (number or null)[], reached` | `ip, hops, reached` |
+| dns | `name, recordTypes: string[], resolver: system/cloudflare/google/<ip>` | `recordType, name, ttl, value` | `resolver, count, elapsedMs` |
+| portscan | `host, ports ("22,80,8000-8100" atau preset web/mail/database/remote/common), timeoutMs, concurrency, grabBanner` | `port, state: open/closed/filtered, service?, banner?, rttMs?` (di atas 1024 port hanya port terbuka yang dikirim) | `ip, scanned, open, closed, filtered, openPorts, elapsedMs` |
+| whois | `query` | `server, text` (satu per server yang ditanya) | `registrar?, created?, updated?, expires?, nameServers[], servers[]` |
+| telnet | `host, port, timeoutMs` | (tidak ada; pakai event `output`) | `bytesIn, bytesOut, durationMs` |
+| lanscan | `cidr? (kosong = otomatis), timeoutMs, concurrency, mdns` | `ip, hostname?, mac?, rttMs?, sources: string[], services: string[], isSelf` (upsert per `ip`: host yang sama bisa dikirim ulang saat nama, MAC, atau layanan mDNS diketahui) | `subnet, scanned, found, elapsedMs` |
+
+## Data lokal
+
+```
+invoke('net_info') -> { interfaces: { name, ip, prefix, cidr }[], platform, capabilities: { icmp, arp, traceroute } }
+invoke('servers_list') -> Server[]
+invoke('server_save', { server }) -> Server          // id kosong = baru
+invoke('server_delete', { id }) -> void
+invoke('servers_reorder', { ids: string[] }) -> void
+invoke('servers_import', { servers: Server[] }) -> number
+invoke('tasks_list', { limit, kind? }) -> TaskRow[]  // tanpa field result
+invoke('task_get', { id }) -> TaskRow                // dengan result
+invoke('task_delete', { id }) -> void
+invoke('tasks_clear') -> void
+invoke('settings_get') -> Record<string, string>
+invoke('setting_set', { key, value }) -> void
+```
+
+`Server`: `id, name, host, port?, group, tags: string[], notes, sortOrder`.
+`TaskRow`: `id, kind, target, params, status: running/ok/cancelled/error, startedAt (ms epoch), durationMs?, result?: { items: any[], summary, error, output? }`.
+
+Kunci pengaturan: `theme` (system/light/dark), `locale` (id/en), `dnsResolver`, `customResolvers` (JSON array), `portscanConcurrency`, `lanscanConcurrency`, `retentionDays`, `retentionMax`, `acceptedTerms` (`1`), `ipFlags` (`1`/`0`, bawaan aktif).
+
+## Bendera negara IP
+
+Dijalankan di UI (`app/src/lib/geo.ts`), bukan di Rust: `GET https://api.country.is/<ip>`. Hanya IP publik yang dikirim; IP privat, loopback, link-local, CGNAT, dan multicast tidak pernah dikirim. Mati bila `ipFlags` = `0`.

@@ -1,0 +1,279 @@
+mod db;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
+
+use netkit::{CancellationToken, Ctx, TaskEvent, ToolKind};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State};
+use tokio::sync::mpsc;
+
+use crate::db::{Server, TaskRow};
+
+/// Upper bounds for what one history entry keeps.
+const MAX_ITEMS: usize = 10_000;
+const MAX_OUTPUT: usize = 1024 * 1024;
+
+struct Running {
+    cancel: CancellationToken,
+    input: Option<mpsc::Sender<Vec<u8>>>,
+}
+
+struct AppState {
+    db: Mutex<Connection>,
+    tasks: Mutex<HashMap<String, Running>>,
+}
+
+impl AppState {
+    fn db(&self) -> Result<MutexGuard<'_, Connection>, String> {
+        self.db.lock().map_err(|_| "database lock poisoned".to_string())
+    }
+
+    fn tasks(&self) -> MutexGuard<'_, HashMap<String, Running>> {
+        self.tasks.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+/// Collects what a task streams so it can be stored in Recent Tasks.
+#[derive(Default)]
+struct Collector {
+    items: Vec<Value>,
+    logs: Vec<String>,
+    output: Vec<u8>,
+    truncated: bool,
+}
+
+impl Collector {
+    fn push(&mut self, kind: ToolKind, event: &TaskEvent) {
+        match event {
+            TaskEvent::Item { data } => {
+                // LAN Scan items are upserts keyed by IP.
+                if kind == ToolKind::Lanscan
+                    && let Some(existing) = self
+                        .items
+                        .iter_mut()
+                        .find(|i| i.get("ip").is_some() && i.get("ip") == data.get("ip"))
+                {
+                    *existing = data.clone();
+                    return;
+                }
+                if self.items.len() < MAX_ITEMS {
+                    self.items.push(data.clone());
+                } else {
+                    self.truncated = true;
+                }
+            }
+            TaskEvent::Log { message } => self.logs.push(message.clone()),
+            TaskEvent::Output { data } => {
+                let room = MAX_OUTPUT.saturating_sub(self.output.len());
+                self.output.extend_from_slice(&data[..data.len().min(room)]);
+                if data.len() > room {
+                    self.truncated = true;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[tauri::command]
+async fn task_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    kind: ToolKind,
+    target: String,
+    params: Value,
+    on_event: Channel<TaskEvent>,
+) -> Result<String, String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let started_at = db::now_ms();
+    db::task_insert(&*state.db()?, &id, kind.as_str(), target.trim(), &params, started_at)?;
+
+    let cancel = CancellationToken::new();
+    let (input_tx, input_rx) = if kind == ToolKind::Telnet {
+        let (tx, rx) = mpsc::channel(256);
+        (Some(tx), Some(rx))
+    } else {
+        (None, None)
+    };
+    state.tasks().insert(
+        id.clone(),
+        Running {
+            cancel: cancel.clone(),
+            input: input_tx,
+        },
+    );
+
+    let collector = Arc::new(Mutex::new(Collector::default()));
+    let sink_collector = collector.clone();
+    let channel = on_event.clone();
+    let ctx = Ctx::new(cancel, move |event| {
+        if let Ok(mut c) = sink_collector.lock() {
+            c.push(kind, &event);
+        }
+        let _ = channel.send(event);
+    });
+    let _ = on_event.send(TaskEvent::Started { task_id: id.clone() });
+
+    let task_id = id.clone();
+    tauri::async_runtime::spawn(async move {
+        let clock = Instant::now();
+        let finished = netkit::run_to_finish(kind, params, &ctx, input_rx).await;
+        let duration = clock.elapsed().as_millis() as i64;
+        let state = app.state::<AppState>();
+        state.tasks().remove(&task_id);
+        if let TaskEvent::Finished { status, summary, error } = &finished {
+            let c = collector
+                .lock()
+                .map(|mut c| std::mem::take(&mut *c))
+                .unwrap_or_default();
+            let mut result = json!({
+                "items": c.items,
+                "summary": summary,
+                "error": error,
+                "logs": c.logs,
+                "truncated": c.truncated,
+            });
+            if kind == ToolKind::Telnet {
+                result["output"] = Value::String(String::from_utf8_lossy(&c.output).into_owned());
+            }
+            if let Ok(conn) = state.db() {
+                let _ = db::task_finish(&conn, &task_id, status.as_str(), duration, &result);
+                let _ = db::apply_retention(&conn);
+            }
+        }
+        let _ = on_event.send(finished);
+    });
+    Ok(id)
+}
+
+#[tauri::command]
+fn task_cancel(state: State<'_, AppState>, task_id: String) -> Result<(), String> {
+    if let Some(task) = state.tasks().get(&task_id) {
+        task.cancel.cancel();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn task_input(state: State<'_, AppState>, task_id: String, data: Vec<u8>) -> Result<(), String> {
+    let sender = state
+        .tasks()
+        .get(&task_id)
+        .and_then(|t| t.input.clone())
+        .ok_or_else(|| "session is not running".to_string())?;
+    sender.send(data).await.map_err(|_| "session closed".to_string())
+}
+
+#[tauri::command]
+async fn net_info() -> Result<netkit::netinfo::NetInfo, String> {
+    tauri::async_runtime::spawn_blocking(netkit::netinfo::info)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn servers_list(state: State<'_, AppState>) -> Result<Vec<Server>, String> {
+    db::servers_list(&*state.db()?)
+}
+
+#[tauri::command]
+fn server_save(state: State<'_, AppState>, server: Server) -> Result<Server, String> {
+    db::server_save(&*state.db()?, server)
+}
+
+#[tauri::command]
+fn server_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    db::server_delete(&*state.db()?, &id)
+}
+
+#[tauri::command]
+fn servers_reorder(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), String> {
+    db::servers_reorder(&mut *state.db()?, &ids)
+}
+
+#[tauri::command]
+fn servers_import(state: State<'_, AppState>, servers: Vec<Server>) -> Result<usize, String> {
+    db::servers_import(&mut *state.db()?, servers)
+}
+
+#[tauri::command]
+fn tasks_list(state: State<'_, AppState>, limit: Option<i64>, kind: Option<String>) -> Result<Vec<TaskRow>, String> {
+    db::tasks_list(
+        &*state.db()?,
+        limit.unwrap_or(200),
+        kind.as_deref().filter(|k| !k.is_empty()),
+    )
+}
+
+#[tauri::command]
+fn task_get(state: State<'_, AppState>, id: String) -> Result<TaskRow, String> {
+    db::task_get(&*state.db()?, &id)
+}
+
+#[tauri::command]
+fn task_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    db::task_delete(&*state.db()?, &id)
+}
+
+#[tauri::command]
+fn tasks_clear(state: State<'_, AppState>) -> Result<(), String> {
+    db::tasks_clear(&*state.db()?)
+}
+
+#[tauri::command]
+fn settings_get(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
+    db::settings_get(&*state.db()?)
+}
+
+#[tauri::command]
+fn setting_set(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
+    let conn = state.db()?;
+    db::setting_set(&conn, &key, &value)?;
+    if key.starts_with("retention") {
+        db::apply_retention(&conn)?;
+    }
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            let conn = db::open(&dir.join("nettools.db"))?;
+            let _ = db::apply_retention(&conn);
+            app.manage(AppState {
+                db: Mutex::new(conn),
+                tasks: Mutex::new(HashMap::new()),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            task_start,
+            task_cancel,
+            task_input,
+            net_info,
+            servers_list,
+            server_save,
+            server_delete,
+            servers_reorder,
+            servers_import,
+            tasks_list,
+            task_get,
+            task_delete,
+            tasks_clear,
+            settings_get,
+            setting_set,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Tabalong NetTools");
+}

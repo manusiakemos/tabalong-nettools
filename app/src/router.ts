@@ -1,0 +1,57 @@
+import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
+import HomeView from './views/HomeView.vue'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    /** i18n key for the screen title */
+    title: string
+    /** where the mobile back button goes when there is no history */
+    parent?: string
+  }
+}
+
+const routes: RouteRecordRaw[] = [
+  { path: '/', name: 'home', component: HomeView, meta: { title: 'app.name' } },
+  { path: '/ping', name: 'ping', component: () => import('./views/PingView.vue'), meta: { title: 'tools.ping.name', parent: '/' } },
+  {
+    path: '/traceroute',
+    name: 'traceroute',
+    component: () => import('./views/TracerouteView.vue'),
+    meta: { title: 'tools.traceroute.name', parent: '/' },
+  },
+  { path: '/dns', name: 'dns', component: () => import('./views/DnsView.vue'), meta: { title: 'tools.dns.name', parent: '/' } },
+  {
+    path: '/portscan',
+    name: 'portscan',
+    component: () => import('./views/PortscanView.vue'),
+    meta: { title: 'tools.portscan.name', parent: '/' },
+  },
+  { path: '/whois', name: 'whois', component: () => import('./views/WhoisView.vue'), meta: { title: 'tools.whois.name', parent: '/' } },
+  { path: '/telnet', name: 'telnet', component: () => import('./views/TelnetView.vue'), meta: { title: 'tools.telnet.name', parent: '/' } },
+  {
+    path: '/lanscan',
+    name: 'lanscan',
+    component: () => import('./views/LanscanView.vue'),
+    meta: { title: 'tools.lanscan.name', parent: '/' },
+  },
+  { path: '/servers', name: 'servers', component: () => import('./views/ServersView.vue'), meta: { title: 'nav.servers', parent: '/' } },
+  { path: '/tasks', name: 'tasks', component: () => import('./views/TasksView.vue'), meta: { title: 'nav.tasks', parent: '/' } },
+  {
+    path: '/tasks/:id',
+    name: 'task',
+    component: () => import('./views/TaskDetailView.vue'),
+    meta: { title: 'tasks.detail', parent: '/tasks' },
+  },
+  {
+    path: '/settings',
+    name: 'settings',
+    component: () => import('./views/SettingsView.vue'),
+    meta: { title: 'nav.settings', parent: '/' },
+  },
+  { path: '/:pathMatch(.*)*', redirect: '/' },
+]
+
+export const router = createRouter({
+  history: createWebHashHistory(),
+  routes,
+})

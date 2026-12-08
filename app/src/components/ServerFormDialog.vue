@@ -1,0 +1,124 @@
+<script setup lang="ts">
+import { reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
+import Field from './Field.vue'
+import type { Server } from '@/lib/ipc'
+import { errorMessage } from '@/lib/format'
+import { useServersStore } from '@/stores/servers'
+import { useUiStore } from '@/stores/ui'
+
+const open = defineModel<boolean>('open', { default: false })
+const props = defineProps<{ server: Server }>()
+const emit = defineEmits<{ saved: [server: Server] }>()
+
+const { t } = useI18n()
+const servers = useServersStore()
+const ui = useUiStore()
+
+const form = reactive({ name: '', host: '', port: '' as string | number, group: '', tags: '', notes: '' })
+const error = ref<string | null>(null)
+const saving = ref(false)
+
+watch(open, (o) => {
+  if (!o) return
+  const s = props.server
+  form.name = s.name
+  form.host = s.host
+  form.port = s.port ?? ''
+  form.group = s.group
+  form.tags = s.tags.join(', ')
+  form.notes = s.notes
+  error.value = null
+  if (!servers.list.length) void servers.load()
+})
+
+async function submit() {
+  const name = form.name.trim()
+  const host = form.host.trim()
+  if (!name || !host) {
+    error.value = t('servers.nameRequired')
+    return
+  }
+  const portRaw = String(form.port).trim()
+  const port = portRaw === '' ? null : Number(portRaw)
+  if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+    error.value = t('servers.portInvalid')
+    return
+  }
+  saving.value = true
+  try {
+    const saved = await servers.save({
+      ...props.server,
+      name,
+      host,
+      port,
+      group: form.group.trim(),
+      tags: form.tags
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean),
+      notes: form.notes.trim(),
+      sortOrder: props.server.id ? props.server.sortOrder : servers.list.length,
+    })
+    ui.toast(t('servers.saved'), 'success')
+    emit('saved', saved)
+    open.value = false
+  } catch (e) {
+    error.value = errorMessage(e)
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<template>
+  <Dialog v-model:open="open">
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>{{ server.id ? t('servers.editTitle') : t('servers.addTitle') }}</DialogTitle>
+        <DialogDescription class="sr-only">{{ t('servers.emptyHint') }}</DialogDescription>
+      </DialogHeader>
+      <form id="server-form" class="grid gap-4 sm:grid-cols-6" @submit.prevent="submit">
+        <Field :label="t('servers.name')" for="sv-name" class="sm:col-span-6">
+          <Input id="sv-name" v-model="form.name" :placeholder="t('servers.namePlaceholder')" autocomplete="off" />
+        </Field>
+        <Field :label="t('servers.host')" for="sv-host" class="sm:col-span-4">
+          <Input
+            id="sv-host"
+            v-model="form.host"
+            class="font-mono"
+            :placeholder="t('target.hostPlaceholder')"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            inputmode="url"
+          />
+        </Field>
+        <Field :label="`${t('servers.port')} (${t('common.optional')})`" for="sv-port" class="sm:col-span-2">
+          <Input id="sv-port" v-model="form.port" class="font-mono" type="number" min="1" max="65535" inputmode="numeric" />
+        </Field>
+        <Field :label="t('servers.group')" for="sv-group" class="sm:col-span-3">
+          <Input id="sv-group" v-model="form.group" list="sv-groups" :placeholder="t('servers.groupPlaceholder')" />
+          <datalist id="sv-groups">
+            <option v-for="g in servers.groups" :key="g" :value="g" />
+          </datalist>
+        </Field>
+        <Field :label="t('servers.tags')" for="sv-tags" :hint="t('servers.tagsHint')" class="sm:col-span-3">
+          <Input id="sv-tags" v-model="form.tags" autocapitalize="off" />
+        </Field>
+        <Field :label="t('servers.notes')" for="sv-notes" class="sm:col-span-6">
+          <Textarea id="sv-notes" v-model="form.notes" rows="3" />
+        </Field>
+        <p v-if="error" class="text-sm text-destructive sm:col-span-6">{{ error }}</p>
+      </form>
+      <DialogFooter>
+        <Button variant="outline" @click="open = false">{{ t('common.cancel') }}</Button>
+        <Button type="submit" form="server-form" :disabled="saving">{{ t('common.save') }}</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+</template>

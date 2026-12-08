@@ -1,0 +1,50 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Tabalong NetTools",
+  "version": "0.1.0",
+  "identifier": "id.go.tabalongkab.nettools",
+  "build": {
+    "beforeDevCommand": "cd app && bun run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "cd app && bun run build",
+    "frontendDist": "../app/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Tabalong NetTools",
+        "width": 1100,
+        "height": 760,
+        "minWidth": 380,
+        "minHeight": 560
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://api.country.is"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Alat diagnostik jaringan",
+    "longDescription": "Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet dan LAN Scan dalam satu aplikasi. Semua data disimpan lokal.",
+    "copyright": "Diskominfo Kabupaten Tabalong",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "iOS": {
+      "minimumSystemVersion": "14.0"
+    },
+    "android": {
+      "minSdkVersion": 24
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  }
+}
