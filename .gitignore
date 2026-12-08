@@ -1,0 +1,15 @@
+/target
+node_modules/
+dist/
+.DS_Store
+*.log
+.omc/
+.codegraph/
+src-tauri/gen/schemas
+src-tauri/gen/android/.gradle
+src-tauri/gen/android/**/build
+src-tauri/gen/android/local.properties
+src-tauri/gen/apple/build
+src-tauri/gen/apple/Externals
+.vscode/*
+!.vscode/extensions.json

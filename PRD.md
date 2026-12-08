@@ -1,0 +1,226 @@
+# PRD - Tabalong NetTools
+
+Dec 4, 2026 · @hafiz nugraha · diperbarui Dec 8, 2026
+
+## Ringkasan
+
+Tabalong NetTools adalah aplikasi alat diagnostik jaringan lintas platform (iOS, Android, Windows, macOS) untuk publik, dikembangkan oleh Diskominfo Kabupaten Tabalong. Fungsinya setara iNetTools Pro untuk alat jaringan: Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, My Server List, dan Recent Tasks. Aplikasi ini murni alat publik: tanpa akun, tanpa login, tanpa backend, dan tanpa pemantauan server.
+
+Keputusan stack: Tauri 2 untuk shell dan build lintas platform, Rust untuk seluruh logika jaringan, dan Vue 3 + Vite (tanpa meta-framework) + shadcn-vue untuk UI. Satu basis kode menghasilkan empat target, dan crate Rust `netkit` bisa dipakai ulang di luar Tauri bila stack UI berubah.
+
+| Item | Keputusan |
+|---|---|
+| Nama kerja | Tabalong NetTools |
+| Platform v1 | iOS, Android, Windows, macOS |
+| Stack | Tauri 2, Rust, Vue 3 + Vite, TypeScript, SQLite |
+| Pemilik produk | Diskominfo Kabupaten Tabalong |
+| Pengguna awal | Publik: admin jaringan, pengembang, teknisi, dan pengguna umum |
+| Distribusi awal | Publik di App Store dan Play Store (akun pengembang personal), installer desktop dari situs unduhan; TestFlight dan uji tertutup untuk beta |
+| Login | Tanpa login |
+| Model | Gratis; semua fitur terbuka, tanpa versi Pro atau pembelian dalam aplikasi |
+
+## Latar belakang dan tujuan
+
+Alat diagnostik jaringan seperti iNetTools Pro adalah aplikasi pihak ketiga dan di luar kendali Diskominfo. Tabalong NetTools menyatukan alat-alat itu dalam satu aplikasi yang dikelola sendiri, tanpa mengirim data target atau riwayat pengecekan ke layanan luar. Ini sejalan dengan prinsip kedaulatan data (UU PDP dan SPBE).
+
+### Tujuan v1
+
+- Siapa pun bisa mendiagnosis masalah jaringan dari ponsel maupun laptop tanpa memasang banyak aplikasi.
+- Daftar server milik pengguna dan riwayat pengecekan tersimpan lokal, dan setiap alat bisa dijalankan langsung dari entri server.
+- Aplikasi berjalan di iOS, Android, Windows, dan macOS dari satu basis kode.
+
+### Metrik keberhasilan
+
+| Metrik | Target v1 |
+|---|---|
+| Platform yang lolos uji fitur inti | 4 dari 4 |
+| Waktu dari buka aplikasi sampai ping pertama | di bawah 5 detik |
+| Ketersediaan di toko aplikasi | App Store dan Play Store, plus installer desktop |
+| Pengguna aktif tiap bulan | disepakati bersama Diskominfo (belum ditetapkan) |
+
+## Pengguna dan use case
+
+| Pengguna | Kebutuhan utama | Perangkat |
+|---|---|---|
+| Admin jaringan dan infrastruktur | Cek server dan layanan, uji port dan DNS | Mac, Windows, ponsel |
+| Pengembang aplikasi dan layanan web | Uji konektivitas API, DNS, dan port dari lingkungan lokal | Mac, Windows |
+| Teknisi lapangan dan pengguna umum | Cek koneksi, cari perangkat di LAN, uji ping ke server tujuan | Android, iOS |
+| Pemilik situs dan layanan kecil | Cek apakah situs atau layanannya hidup dari ponsel | Ponsel |
+
+### Skenario utama
+
+1. Sebuah situs tidak bisa dibuka: operator menjalankan DNS Lookup, Ping, lalu Port Scan ke port 80 dan 443 untuk menentukan masalah ada di DNS, jaringan, atau layanan.
+2. Teknisi menjalankan LAN Scan untuk mencari perangkat yang aktif di jaringan kantor atau rumah, lalu Ping ke server tujuan.
+3. Admin membuka perangkat jaringan lewat Telnet untuk memeriksa konfigurasi, atau mengecek apakah sebuah layanan menjawab di port tertentu.
+
+## Lingkup
+
+Versi 1 mencakup sembilan modul alat jaringan dan penyimpanan lokal.
+
+| Kategori | Isi |
+|---|---|
+| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, My Server List, Recent Tasks; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
+| Ditunda (v1.x) | SSH, SNMP, enkripsi database lokal (SQLCipher) |
+| Di luar lingkup | Server Monitor dan notifikasi status server; login SSO, preset server Pemkab, dan sinkron daftar server; backend; Speed Test; pemindaian jaringan milik pihak lain tanpa izin; serangan atau pengujian penetrasi otomatis; packet capture; VPN |
+
+Ketentuan penggunaan: Port Scan dan LAN Scan hanya untuk jaringan dan server yang dimiliki pengguna atau diizinkan pemiliknya. Aplikasi menampilkan peringatan ini saat pertama kali dipakai.
+
+## Kebutuhan fungsional
+
+Setiap modul berjalan sebagai tugas (task) yang bisa dibatalkan, hasilnya tampil bertahap (streaming), dan otomatis masuk ke Recent Tasks.
+
+| Modul | Fungsi | Kriteria penerimaan |
+|---|---|---|
+| Ping | ICMP ke host atau IP, jumlah paket, interval, ukuran paket dan timeout bisa diatur; tampil min, rata-rata, maks, jitter, dan persentase paket hilang; fallback ke TCP ping bila ICMP tidak diizinkan | Hasil per paket muncul saat diterima; tombol berhenti menghentikan tugas dalam 1 detik |
+| Trace Route | Jalur hop dengan TTL bertahap, nama host (reverse DNS) dan latensi tiap hop | Hop yang tidak menjawab ditandai, tidak menggantung; batas hop maksimum bisa diatur |
+| DNS Lookup | Record A, AAAA, CNAME, MX, NS, TXT, SOA, PTR; pilih resolver (sistem, 1.1.1.1, 8.8.8.8, atau resolver kustom) | Menampilkan TTL dan waktu respons; resolver kustom bisa disimpan |
+| Port Scan | Pindai TCP connect pada satu port, rentang, atau preset (web, mail, database, remote access); deteksi layanan umum dan banner grabbing; konkurensi dan timeout bisa diatur | Status terbuka, tertutup, atau tersaring per port; progres dan estimasi sisa waktu tampil; bisa dibatalkan; hasil bisa diekspor |
+| Whois | Data domain dan IP; otomatis memilih server whois yang sesuai; mengikuti rujukan registrar | Teks mentah dan ringkasan (registrar, tanggal kedaluwarsa, name server) |
+| Telnet | Koneksi TCP interaktif ke host dan port (bawaan 23) dengan terminal bergaya xterm; negosiasi opsi Telnet dasar; juga berfungsi sebagai uji koneksi port mentah | Input dan output waktu nyata; salin dan tempel; peringatan bahwa Telnet tidak terenkripsi muncul sebelum terhubung; sesi bisa disimpan ke log |
+| LAN Scan | Temukan perangkat aktif di subnet saat ini lewat ping sweep dan mDNS; tampilkan IP, nama host, dan MAC bila platform mengizinkan | Minta izin jaringan lokal di iOS; subnet terdeteksi otomatis |
+| My Server List | Simpan server (nama, host, port, grup, catatan, tag); impor dan ekspor CSV atau JSON; jalankan semua alat dari satu entri | Data tersimpan lokal; urutan dan grup bisa diubah |
+| Recent Tasks | Riwayat semua tugas dengan hasil lengkap; jalankan ulang, bagikan, hapus | Disimpan lokal; batas retensi bisa diatur |
+
+### Ekspor
+
+Ekspor hasil ke teks, CSV, atau PDF untuk laporan.
+
+## Kebutuhan non-fungsional
+
+| Area | Kebutuhan |
+|---|---|
+| Privasi dan kedaulatan data | Tanpa telemetri atau analitik pihak ketiga; semua hasil tugas dan daftar server disimpan lokal di perangkat; tidak ada data target yang dikirim ke server luar |
+| Keamanan data | Database SQLite biasa (tanpa enkripsi tingkat aplikasi) di direktori data aplikasi yang dilindungi OS (iOS Data Protection, Android file-based encryption, profil pengguna di desktop); aplikasi tidak menyimpan kredensial; SQLCipher bisa ditambahkan di v1.x |
+| Penggunaan yang sah | Peringatan penggunaan pada peluncuran pertama; batas konkurensi Port Scan dan LAN Scan secara bawaan; Telnet menampilkan peringatan bahwa lalu lintas tidak terenkripsi |
+| Kepatuhan | Selaras dengan UU PDP dan ketentuan SPBE; kebijakan privasi singkat di aplikasi dan di halaman toko yang menyatakan data disimpan lokal tanpa enkripsi tingkat aplikasi |
+| Performa | Antarmuka tetap responsif saat tugas berjalan (tugas di runtime async terpisah); pembatalan tugas kurang dari 1 detik; Port Scan tidak menghabiskan baterai atau menahan layar menyala tanpa izin |
+| Offline | Aplikasi terbuka dan menampilkan riwayat tanpa koneksi; alat yang butuh jaringan menampilkan pesan jelas |
+| Aksesibilitas dan UI | Tema terang dan gelap; ukuran teks mengikuti sistem; bahasa Indonesia dan Inggris; target sentuh minimal 44 px di mobile |
+| Ukuran dan pembaruan | Pembaruan otomatis di desktop (Tauri updater); versi minimum OS ditetapkan sebelum rilis |
+| Kualitas | Pengujian unit untuk crate Rust; uji manual per platform tiap rilis; build reproducible lewat CI |
+| Akses | Tanpa akun dan tanpa login; tidak ada data pribadi pengguna yang dikumpulkan |
+
+## Arsitektur dan tech stack
+
+UI Vue memanggil perintah Tauri; shell meneruskannya ke crate `netkit`, yang menjalankan tiap alat dan mengirim hasilnya bertahap lewat `ipc::Channel`. Setiap tugas memakai `CancellationToken` sehingga bisa dihentikan kurang dari 1 detik. Bagian yang butuh akses sistem di mobile dipenuhi plugin native kecil bila perlu.
+
+| Lapisan | Pilihan | Alasan |
+|---|---|---|
+| Shell dan build | Tauri 2 | Satu proyek untuk iOS, Android, Windows, macOS; aplikasi kecil tanpa Electron |
+| Core jaringan | Rust: tokio, tokio-util, hickory-resolver (DNS), socket2 (ICMP datagram), mdns-sd | Satu logika dipakai semua platform; konkurensi Port Scan lewat semaphore |
+| Telnet | tokio TcpStream dengan negosiasi IAC minimal, dialirkan ke xterm.js | Terminal interaktif tanpa dependensi native |
+| UI | Vue 3 + Vite, TypeScript, Tailwind, shadcn-vue, Pinia, vue-router, vue-i18n, xterm.js | Vue sudah dikuasai tim; tanpa lapisan meta-framework karena Tauri hanya memuat file statis |
+| Penyimpanan | SQLite (rusqlite, bundled) | Offline, tanpa server |
+| Plugin Tauri | dialog, fs, clipboard-manager, os, opener, updater (desktop) | Ekspor berkas, salin hasil, deteksi platform, pembaruan otomatis |
+| Plugin native | Swift (iOS) dan Kotlin (Android), hanya bila prototipe membuktikan perlu | ICMP dan izin Local Network |
+
+### Struktur repositori
+
+- `crates/netkit`: modul alat dan antarmuka bersama, diuji tanpa UI.
+- `src-tauri`: perintah Tauri, penyimpanan SQLite, dan plugin native.
+- `app`: UI Vue 3 + Vite.
+
+### Model data (SQLite)
+
+| Tabel | Kolom utama |
+|---|---|
+| servers | id, nama, host, port, grup, tag, catatan, urutan |
+| tasks | id, jenis, target, parameter, status, waktu mulai, durasi, hasil |
+| settings | kunci, nilai (tema, bahasa, resolver, batas konkurensi, retensi) |
+
+## Batasan dan strategi per platform
+
+Desktop mendukung seluruh fitur; mobile punya batasan dari sistem operasi yang harus diterima di v1. Detail teknis di bawah perlu diverifikasi lewat prototipe sebelum dijanjikan ke pengguna.
+
+| Fitur | Windows | macOS | iOS | Android |
+|---|---|---|---|---|
+| Ping (ICMP) | API ICMP bawaan (IcmpSendEcho), tanpa admin | Socket ICMP datagram tanpa root | Socket ICMP datagram | Socket ICMP datagram (diuji di M0); bila ditolak, fallback ke TCP ping |
+| Trace Route | Didukung | Didukung | Didukung via ICMP datagram dengan TTL, perlu diuji | Terbatas; hasil bisa kurang lengkap |
+| DNS, Whois | Penuh | Penuh | Penuh | Penuh |
+| Port Scan, Telnet | Penuh | Penuh | Penuh | Penuh |
+| LAN Scan | Ping sweep dan ARP | Ping sweep dan ARP | Perlu izin Local Network; tanpa tabel ARP, MAC tidak tersedia | Ping sweep; MAC dibatasi sejak Android 10 |
+
+### Strategi
+
+- Semua alat diimplementasikan di crate Rust `netkit` dengan satu antarmuka; bagian yang bergantung platform dibungkus di belakang trait, dengan plugin Swift dan Kotlin kecil hanya jika perlu.
+- Fitur yang tidak tersedia di suatu platform disembunyikan atau diberi keterangan jelas, bukan gagal diam-diam.
+
+## UX dan navigasi
+
+Beranda berupa daftar menu seperti iNetTools Pro, dengan tambahan Telnet. Di desktop, menu menjadi sidebar dan hasil tampil di panel kanan.
+
+| Layar | Isi |
+|---|---|
+| Beranda | Daftar alat: Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, My Server List, Recent Tasks |
+| Layar alat | Isian target, opsi lanjutan yang bisa dilipat, tombol mulai dan berhenti, hasil bertahap, tombol salin, bagikan, dan simpan ke My Server List |
+| Port Scan | Target, preset port atau rentang, kecepatan; tabel hasil dengan status per port dan banner |
+| Telnet | Terminal penuh, isian host dan port, tombol sambung dan putus, tombol kontrol (Ctrl, Esc, Tab) di mobile |
+| My Server List | Daftar dengan grup dan pencarian; tiap entri membuka menu semua alat |
+| Pengaturan | Tema, bahasa, resolver DNS, batas konkurensi, retensi riwayat, impor dan ekspor |
+
+Desain visual dibuat di Figma sebelum implementasi UI final; komponen mengikuti shadcn-vue agar konsisten di semua platform.
+
+## Distribusi, rilis, dan CI/CD
+
+Aplikasi dirilis publik di App Store dan Play Store lewat akun pengembang personal (non-organisasi); installer desktop dibagikan dari situs unduhan.
+
+| Platform | Distribusi awal | Distribusi publik |
+|---|---|---|
+| iOS | TestFlight | App Store lewat akun Apple Developer personal (non-organisasi) |
+| Android | Uji tertutup di Google Play, atau APK untuk beta | Google Play lewat akun pengembang personal |
+| Windows | Installer MSI atau NSIS dari situs unduhan, ditandatangani | Microsoft Store (opsional) |
+| macOS | DMG bertanda tangan dan ternotarisasi | Mac App Store (opsional) |
+
+### CI/CD
+
+- Repositori monorepo: crate `netkit`, aplikasi Tauri, dan UI Vue.
+- Setiap PR menjalankan uji unit Rust, clippy, dan type-check serta build UI.
+- Pipeline rilis membangun keempat target pada setiap tag rilis, lalu mengunggah artefak ke penyimpanan S3 Pemkab (RustFS).
+- Penandatanganan: sertifikat Apple Developer, keystore Android, dan sertifikat penandatanganan kode Windows dikelola di rahasia CI, bukan di repositori.
+- Pembaruan otomatis desktop lewat Tauri updater dari endpoint publik di situs unduhan.
+
+## Roadmap
+
+Setiap fase berakhir di satu gerbang; fase berikutnya dimulai setelah gerbang terpenuhi. Prototipe M0 menentukan apakah Tauri 2 cukup untuk mobile atau UI mobile dialihkan ke Flutter dengan core `netkit` yang sama. Lamanya fase adalah estimasi awal untuk satu sampai dua pengembang dan dikoreksi setelah M0.
+
+| Fase | Isi | Gerbang |
+|---|---|---|
+| M0 - Prototipe | Kerangka proyek (Cargo workspace, `crates/netkit`, `src-tauri`, `app` Vue + Vite), `tauri ios init` dan `tauri android init`; abstraksi tugas (`TaskEvent`, `CancellationToken`, `task_start` / `task_cancel` lewat `ipc::Channel`); Ping (ICMP datagram, Windows ICMP, TCP ping) dan DNS Lookup; prototipe LAN Scan dengan izin Local Network iOS | Ping dan DNS jalan dan bisa dibatalkan di keempat platform, termasuk perangkat asli |
+| M1 - Core | Trace Route, Port Scan (preset, banner, semaphore, estimasi sisa waktu), Whois (rujukan IANA lalu registrar), Telnet (IAC dasar), LAN Scan lengkap; uji unit | `cargo test -p netkit` hijau; semua alat jalan di desktop |
+| M2 - Aplikasi | Semua layar (sidebar desktop, daftar menu mobile), My Server List (impor/ekspor CSV/JSON), Recent Tasks (jalankan ulang, bagikan, retensi), ekspor txt/csv/pdf, tema, i18n, peringatan penggunaan | Uji fitur inti lolos di 4 platform; uji tertutup Google Play dimulai |
+| M3 - Rilis | CI build 4 target, penandatanganan, updater desktop, kebijakan privasi, pengajuan ke toko | Aplikasi tersedia di App Store, Play Store, dan situs unduhan |
+
+Uji tertutup Google Play (minimal 12 penguji, 14 hari) dimulai di akhir M2 agar selesai bersamaan dengan M3.
+
+## Risiko
+
+| Risiko | Dampak | Mitigasi |
+|---|---|---|
+| Tauri 2 di mobile lebih muda daripada di desktop; sebagian kebutuhan sistem butuh plugin native | Jadwal mobile bisa mundur | Prototipe Ping dan LAN Scan di iOS dan Android pada M0; bila gagal, cadangan: UI mobile memakai Flutter dengan crate `netkit` yang sama |
+| Android mungkin menolak socket ICMP datagram di sebagian perangkat | Ping dan Trace Route kurang lengkap | Fallback TCP ping; jelaskan batasan di UI |
+| iOS membatasi LAN Scan | Daftar perangkat tidak lengkap, MAC tidak tersedia | Minta izin Local Network; jelaskan batasan di UI |
+| Penyalahgunaan Port Scan oleh pengguna publik terhadap jaringan pihak lain | Risiko hukum dan reputasi | Peringatan penggunaan, batas konkurensi bawaan, tanpa fitur serangan |
+| Database lokal tanpa enkripsi tingkat aplikasi | Daftar server bisa terbaca bila perangkat dibobol | Andalkan perlindungan data OS; aplikasi tidak menyimpan kredensial; kebijakan privasi menyatakannya dengan jujur; SQLCipher di v1.x |
+| Akun toko personal: nama penjual yang tampil adalah nama pribadi, bukan Pemkab | Pengguna bisa salah mengira status aplikasi; tanggung jawab penerbit ada di nama pribadi | Deskripsi toko menyatakan status aplikasi dengan jelas; kebijakan privasi disiapkan; akun bisa dipindah ke organisasi nanti bila diperlukan |
+| Telnet tidak terenkripsi | Kredensial bisa terbaca di jaringan | Peringatan sebelum terhubung; SSH direncanakan di v1.x |
+| Akun Google Play personal yang dibuat setelah 13 November 2023 wajib uji tertutup dengan minimal 12 penguji selama 14 hari berturut-turut sebelum bisa mengajukan produksi | Rilis Android publik tertunda minimal 14 hari bila uji terlambat dimulai | Daftar akun sekarang; mulai uji tertutup di akhir M2 dengan 15 sampai 20 penguji; uji berjalan bersamaan dengan M3 |
+| Toko aplikasi bisa menolak atau meninjau ketat alat pemindai port dan LAN | Rilis publik tertunda atau ditolak | Deskripsi toko menjelaskan penggunaan sah; peringatan penggunaan; hanya TCP connect dan ping, tanpa fitur serangan |
+
+## Keputusan dan asumsi
+
+Keputusan berasal dari Hafiz; asumsi dibuat agar rencana lengkap dan bisa diubah kapan saja.
+
+| Hal | Isi | Jenis |
+|---|---|---|
+| Nama aplikasi | Tabalong NetTools | Keputusan |
+| Server Monitor | Dihapus dari produk; tanpa pemantauan dan notifikasi | Keputusan |
+| Fitur internal Pemkab | Login SSO, preset server Pemkab, backend, dan Speed Test dihapus; aplikasi murni alat publik | Keputusan |
+| Stack UI | Vue 3 + Vite tanpa Nuxt | Keputusan |
+| Penyimpanan lokal | SQLite biasa di v1; SQLCipher ditunda ke v1.x | Keputusan |
+| Akun toko aplikasi | Akun Apple Developer personal (non-organisasi) | Keputusan |
+| Akun Google Play | Akun pengembang personal, sama seperti Apple | Keputusan |
+| Jenis rilis | Publik di toko aplikasi, bukan internal | Asumsi dari keputusan di atas |
+| Model aplikasi | Gratis penuh; tanpa versi Pro dan tanpa pembelian dalam aplikasi | Keputusan |
+| Prioritas | Rilis pertama secepat mungkin; fitur yang tidak mendesak ditunda | Keputusan |
+
+Sumber: App testing requirements for new personal developer accounts (Google Play Console Help)
