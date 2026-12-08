@@ -139,6 +139,7 @@ fn start_mdns(cancel: CancellationToken, duration: Duration, tx: mpsc::Unbounded
 
 async fn probe_host(
     ip: Ipv4Addr,
+    ports: &[u16],
     timeout: Duration,
     use_icmp: bool,
     cancel: CancellationToken,
@@ -164,7 +165,7 @@ async fn probe_host(
         }
     };
     let tcp_fut = async move {
-        let probes = PROBE_PORTS.iter().map(|&port| {
+        let probes = ports.iter().map(|&port| {
             let cancel = cancel.clone();
             Box::pin(async move {
                 match util::tcp_probe(SocketAddr::new(IpAddr::V4(ip), port), timeout, &cancel).await {
@@ -220,7 +221,9 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
     let targets = hosts(net, prefix);
     let total = targets.len();
     let timeout = Duration::from_millis(p.timeout_ms.clamp(100, 5000));
-    let concurrency = p.concurrency.clamp(1, 256);
+    // Each host uses one ICMP socket plus one TCP socket per probe port, so
+    // the host concurrency is capped to keep the total under ~650 sockets.
+    let concurrency = p.concurrency.clamp(1, 64);
     let use_icmp = icmp::available(IpAddr::V4(net));
     if !use_icmp {
         ctx.log("ICMP not available; using TCP probes only");
@@ -249,10 +252,10 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
                 let hit = if is_self {
                     Some((Duration::ZERO, "self"))
                 } else {
-                    probe_host(ip, timeout, use_icmp, cancel).await
+                    probe_host(ip, PROBE_PORTS, timeout, use_icmp, cancel.clone()).await
                 };
                 let hostname = match (hit, resolve) {
-                    (Some(_), true) => util::reverse_name(IpAddr::V4(ip), Duration::from_millis(1200)).await,
+                    (Some(_), true) => util::reverse_name(IpAddr::V4(ip), Duration::from_millis(1200), &cancel).await,
                     _ => None,
                 };
                 (ip, hit, hostname, is_self)
@@ -344,14 +347,22 @@ mod tests {
 
     #[tokio::test]
     async fn probe_detects_listening_localhost() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let _ = listener.accept().await;
+            }
+        });
+        let ports = [port];
         let hit = probe_host(
             Ipv4Addr::LOCALHOST,
-            Duration::from_millis(300),
+            &ports,
+            Duration::from_millis(500),
             false,
             CancellationToken::new(),
         )
         .await;
-        // 127.0.0.1 answers TCP with RST on closed ports, so it is always "up".
-        assert!(hit.is_some());
+        assert_eq!(hit.map(|(_, source)| source), Some("tcp"));
     }
 }

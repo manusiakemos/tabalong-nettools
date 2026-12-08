@@ -73,6 +73,8 @@ const telnetStats = computed(() => {
   ]
 })
 
+const storedLogs = computed(() => row.value?.result?.logs ?? [])
+
 const paramsList = computed(() => {
   const p = row.value?.params as Record<string, unknown> | undefined
   if (!p) return []
@@ -92,6 +94,8 @@ const report = () => {
     items: r.result?.items ?? [],
     summary: r.result?.summary ?? null,
     text: outputText.value || undefined,
+    logs: r.result?.logs,
+    truncated: r.result?.truncated,
   })
 }
 
@@ -169,10 +173,19 @@ async function remove() {
         </div>
       </section>
 
+      <p
+        v-if="row.result?.truncated"
+        role="note"
+        class="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground"
+      >
+        {{ t('tasks.truncated') }}
+      </p>
+
       <TaskNotice
-        v-if="row.status === 'error' || row.status === 'cancelled'"
-        :status="row.status"
+        v-if="row.status === 'error' || row.status === 'cancelled' || storedLogs.length"
+        :status="row.status === 'error' || row.status === 'cancelled' ? row.status : null"
         :error="row.result?.error ?? null"
+        :logs="storedLogs"
       />
 
       <PingResults v-if="row.kind === 'ping'" :items="items" :summary="summary" />

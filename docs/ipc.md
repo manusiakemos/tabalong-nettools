@@ -28,12 +28,12 @@ invoke('task_input', { taskId, data: number[] }) -> void   // hanya Telnet: byte
 
 | Alat | params | item.data | summary |
 |---|---|---|---|
-| ping | `host, count (0 = terus), intervalMs, size, timeoutMs, mode: auto/icmp/tcp, tcpPort` | `seq, ip, method: icmp/tcp, ok, rttMs?, ttl?, bytes?` | `ip, method, sent, received, lossPct, minMs?, avgMs?, maxMs?, jitterMs?` |
+| ping | `host, count (0 = terus), intervalMs, size, timeoutMs, mode: auto/icmp/tcp, tcpPort` | `seq, ip, method: icmp/tcp, ok, rttMs?, ttl?, bytes?, note?` (alasan gagal: timeout, unreachable) | `ip, method, sent, received, lossPct, minMs?, avgMs?, maxMs?, jitterMs?` |
 | traceroute | `host, maxHops, timeoutMs, probes` | `ttl, ip?, hostname?, rttsMs: (number or null)[], reached` | `ip, hops, reached` |
 | dns | `name, recordTypes: string[], resolver: system/cloudflare/google/<ip>` | `recordType, name, ttl, value` | `resolver, count, elapsedMs` |
 | portscan | `host, ports ("22,80,8000-8100" atau preset web/mail/database/remote/common), timeoutMs, concurrency, grabBanner` | `port, state: open/closed/filtered, service?, banner?, rttMs?` (di atas 1024 port hanya port terbuka yang dikirim) | `ip, scanned, open, closed, filtered, openPorts, elapsedMs` |
 | whois | `query` | `server, text` (satu per server yang ditanya) | `registrar?, created?, updated?, expires?, nameServers[], servers[]` |
-| telnet | `host, port, timeoutMs` | (tidak ada; pakai event `output`) | `bytesIn, bytesOut, durationMs` |
+| telnet | `host, port, timeoutMs, cols, rows` | (tidak ada; pakai event `output`) | `bytesIn, bytesOut, durationMs` |
 | lanscan | `cidr? (kosong = otomatis), timeoutMs, concurrency, mdns` | `ip, hostname?, mac?, rttMs?, sources: string[], services: string[], isSelf` (upsert per `ip`: host yang sama bisa dikirim ulang saat nama, MAC, atau layanan mDNS diketahui) | `subnet, scanned, found, elapsedMs` |
 
 ## Data lokal
@@ -54,7 +54,7 @@ invoke('setting_set', { key, value }) -> void
 ```
 
 `Server`: `id, name, host, port?, group, tags: string[], notes, sortOrder`.
-`TaskRow`: `id, kind, target, params, status: running/ok/cancelled/error, startedAt (ms epoch), durationMs?, result?: { items: any[], summary, error, output? }`.
+`TaskRow`: `id, kind, target, params, status: running/ok/cancelled/error, startedAt (ms epoch), durationMs?, result?: { items: any[], summary, error, logs: string[], truncated: boolean, output? }`.
 
 Kunci pengaturan: `theme` (system/light/dark), `locale` (id/en), `dnsResolver`, `customResolvers` (JSON array), `portscanConcurrency`, `lanscanConcurrency`, `retentionDays`, `retentionMax`, `acceptedTerms` (`1`), `ipFlags` (`1`/`0`, bawaan aktif).
 

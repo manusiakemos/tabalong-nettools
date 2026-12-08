@@ -80,8 +80,12 @@ const rows = computed(() => (props.items.length > MAX_ROWS ? props.items.slice(-
             <td :class="tbl.td" class="hidden uppercase sm:table-cell">{{ i.method }}</td>
             <td :class="tbl.td" class="hidden sm:table-cell">{{ i.bytes ?? '-' }}</td>
             <td :class="tbl.td">{{ i.ttl ?? '-' }}</td>
-            <td :class="[tbl.td, i.ok ? '' : 'text-destructive']" class="text-right">
-              {{ i.ok ? fmtMs(i.rttMs) : t('ping.timeoutRow') }}
+            <td
+              :class="[tbl.td, i.ok ? '' : 'text-destructive']"
+              class="max-w-[12rem] truncate text-right"
+              :title="i.ok ? undefined : i.note || t('ping.timeoutRow')"
+            >
+              {{ i.ok ? fmtMs(i.rttMs) : i.note || t('ping.timeoutRow') }}
             </td>
           </tr>
         </tbody>

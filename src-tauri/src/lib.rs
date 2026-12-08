@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use netkit::{CancellationToken, Ctx, TaskEvent, ToolKind};
+use netkit::{CancellationToken, Ctx, TaskEvent, TaskStatus, ToolKind};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tauri::ipc::Channel;
@@ -121,7 +121,19 @@ async fn task_start(
     let task_id = id.clone();
     tauri::async_runtime::spawn(async move {
         let clock = Instant::now();
-        let finished = netkit::run_to_finish(kind, params, &ctx, input_rx).await;
+        // Run the tool in its own task so a panic still produces a final event
+        // and the registry entry and history row are always cleaned up.
+        let tool_ctx = ctx.clone();
+        let tool =
+            tauri::async_runtime::spawn(async move { netkit::run_to_finish(kind, params, &tool_ctx, input_rx).await });
+        let finished = match tool.await {
+            Ok(event) => event,
+            Err(e) => TaskEvent::Finished {
+                status: TaskStatus::Error,
+                summary: None,
+                error: Some(format!("internal error: {e}")),
+            },
+        };
         let duration = clock.elapsed().as_millis() as i64;
         let state = app.state::<AppState>();
         state.tasks().remove(&task_id);
@@ -247,6 +259,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
+            netkit::util::raise_fd_limit();
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let conn = db::open(&dir.join("nettools.db"))?;

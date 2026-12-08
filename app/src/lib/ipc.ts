@@ -60,6 +60,9 @@ export interface TelnetParams {
   host: string
   port: number
   timeoutMs: number
+  /** terminal size in character cells (fitted xterm) */
+  cols: number
+  rows: number
 }
 
 export interface LanscanParams {
@@ -90,6 +93,8 @@ export interface PingItem {
   rttMs?: number | null
   ttl?: number | null
   bytes?: number | null
+  /** reason for a failed packet, e.g. timeout or unreachable */
+  note?: string | null
 }
 
 export interface TracerouteItem {
@@ -346,6 +351,10 @@ export interface TaskResult<K extends TaskKind = TaskKind> {
   error: string | null
   /** Telnet: raw session bytes (assumed number[] or text) */
   output?: number[] | string | null
+  /** `log` messages emitted while the task ran */
+  logs?: string[] | null
+  /** true when the stored result was cut short to fit storage limits */
+  truncated?: boolean | null
 }
 
 export interface TaskRow<K extends TaskKind = TaskKind> {

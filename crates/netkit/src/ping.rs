@@ -88,7 +88,7 @@ pub fn stats(rtts: &[f64]) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64
 }
 
 pub async fn run(p: PingParams, ctx: &Ctx) -> Result<PingSummary> {
-    let ip = util::resolve_host(&p.host).await?;
+    let ip = util::resolve_host(&p.host, &ctx.cancel).await?;
     let timeout = Duration::from_millis(p.timeout_ms.clamp(100, 30_000));
     let interval = Duration::from_millis(p.interval_ms.clamp(100, 60_000));
     let size = p.size.clamp(8, 1472);

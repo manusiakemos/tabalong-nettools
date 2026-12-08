@@ -44,6 +44,10 @@ export interface ReportInput<K extends TaskKind = TaskKind> {
   items: ItemMap[K][]
   summary: SummaryMap[K] | null
   text?: string
+  /** stored `log` messages (Recent Tasks) */
+  logs?: string[] | null
+  /** stored result was cut short */
+  truncated?: boolean | null
 }
 
 const t = (key: string, named?: Record<string, unknown>) =>
@@ -52,6 +56,16 @@ const t = (key: string, named?: Record<string, unknown>) =>
 const dash = (v: unknown) => (v === null || v === undefined || v === '' ? '-' : String(v))
 
 export function buildReport(input: ReportInput): Report {
+  const r = buildToolReport(input)
+  if (input.truncated) r.meta.push([t('report.note'), t('tasks.truncated')])
+  if (input.logs?.length) {
+    const logText = `${t('task.log')}:\n${input.logs.map((l) => `- ${l}`).join('\n')}`
+    r.text = r.text ? `${logText}\n\n${r.text}` : logText
+  }
+  return r
+}
+
+function buildToolReport(input: ReportInput): Report {
   const meta: [string, string][] = [[t('report.target'), input.target || '-']]
   if (input.startedAt) meta.push([t('report.time'), fmtDateTime(input.startedAt)])
   if (input.status) meta.push([t('report.status'), t(`status.${input.status}`)])
@@ -83,7 +97,7 @@ export function buildReport(input: ReportInput): Report {
           String(i.seq),
           i.ip,
           i.method.toUpperCase(),
-          i.ok ? fmtMs(i.rttMs) : t('ping.timeoutRow'),
+          i.ok ? fmtMs(i.rttMs) : i.note || t('ping.timeoutRow'),
           dash(i.ttl),
           dash(i.bytes),
         ]),

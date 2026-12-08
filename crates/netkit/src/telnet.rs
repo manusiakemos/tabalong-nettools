@@ -187,8 +187,20 @@ pub fn encode_input(input: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Writes with a timeout so a peer that stops reading cannot block cancel.
+async fn write_bounded(writer: &mut tokio::net::tcp::OwnedWriteHalf, data: &[u8], ctx: &Ctx) -> Result<bool> {
+    tokio::select! {
+        r = tokio::time::timeout(Duration::from_secs(10), writer.write_all(data)) => match r {
+            Ok(Ok(())) => Ok(true),
+            Ok(Err(e)) => Err(Error::Io(e)),
+            Err(_) => Err(Error::Other("remote host stopped reading (write timeout)".into())),
+        },
+        _ = ctx.cancel.cancelled() => Ok(false),
+    }
+}
+
 pub async fn run(p: TelnetParams, ctx: &Ctx, mut input: mpsc::Receiver<Vec<u8>>) -> Result<TelnetSummary> {
-    let ip = util::resolve_host(&p.host).await?;
+    let ip = util::resolve_host(&p.host, &ctx.cancel).await?;
     if p.port == 0 {
         return Err(Error::InvalidParams("port must be 1-65535".into()));
     }
@@ -221,8 +233,8 @@ pub async fn run(p: TelnetParams, ctx: &Ctx, mut input: mpsc::Receiver<Vec<u8>>)
                 }
                 summary.bytes_in += n as u64;
                 let (data, replies) = parser.feed(&buf[..n]);
-                if !replies.is_empty() {
-                    writer.write_all(&replies).await?;
+                if !replies.is_empty() && !write_bounded(&mut writer, &replies, ctx).await? {
+                    break;
                 }
                 if !data.is_empty() {
                     ctx.output(data);
@@ -231,13 +243,15 @@ pub async fn run(p: TelnetParams, ctx: &Ctx, mut input: mpsc::Receiver<Vec<u8>>)
             msg = input.recv() => {
                 let Some(bytes) = msg else { break };
                 let encoded = encode_input(&bytes);
+                if !write_bounded(&mut writer, &encoded, ctx).await? {
+                    break;
+                }
                 summary.bytes_out += encoded.len() as u64;
-                writer.write_all(&encoded).await?;
             }
             _ = ctx.cancel.cancelled() => break,
         }
     }
-    let _ = writer.shutdown().await;
+    let _ = tokio::time::timeout(Duration::from_millis(500), writer.shutdown()).await;
     summary.duration_ms = started.elapsed().as_millis() as u64;
     Ok(summary)
 }

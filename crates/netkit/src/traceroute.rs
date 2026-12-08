@@ -48,7 +48,7 @@ pub struct TracerouteSummary {
 }
 
 pub async fn run(p: TracerouteParams, ctx: &Ctx) -> Result<TracerouteSummary> {
-    let ip = util::resolve_host(&p.host).await?;
+    let ip = util::resolve_host(&p.host, &ctx.cancel).await?;
     if !icmp::available(ip) {
         return Err(Error::Other(
             "ICMP sockets are not available on this device, so Trace Route cannot run".into(),
@@ -103,7 +103,7 @@ pub async fn run(p: TracerouteParams, ctx: &Ctx) -> Result<TracerouteSummary> {
             }
         }
         let hostname = match (hop_ip, p.resolve_names) {
-            (Some(h), true) => util::reverse_name(h, Duration::from_millis(1500)).await,
+            (Some(h), true) => util::reverse_name(h, Duration::from_millis(1500), &ctx.cancel).await,
             _ => None,
         };
         hops = ttl;

@@ -311,7 +311,8 @@ mod imp {
         /// Reads one queued ICMP error and returns the offending router address.
         pub fn read_errqueue(sock: &Socket, p: &Probe) -> Option<(IpAddr, ReplyKind)> {
             let mut data = [0u8; 1024];
-            let mut control = [0u8; 1024];
+            // u64 backing keeps the cmsghdr pointers properly aligned.
+            let mut control = [0u64; 128];
             // SAFETY: plain-old-data structs, fully initialised below.
             unsafe {
                 let mut iov = libc::iovec {
@@ -322,9 +323,12 @@ mod imp {
                 msg.msg_iov = &mut iov;
                 msg.msg_iovlen = 1;
                 msg.msg_control = control.as_mut_ptr().cast();
-                msg.msg_controllen = control.len() as _;
+                msg.msg_controllen = std::mem::size_of_val(&control) as _;
                 let n = libc::recvmsg(sock.as_raw_fd(), &mut msg, libc::MSG_ERRQUEUE | libc::MSG_DONTWAIT);
                 if n < 0 {
+                    return None;
+                }
+                if msg.msg_flags & libc::MSG_CTRUNC != 0 {
                     return None;
                 }
                 let n = n as usize;
@@ -340,6 +344,15 @@ mod imp {
                     let c = &*cmsg;
                     let is_v4 = c.cmsg_level == libc::IPPROTO_IP && c.cmsg_type == IP_RECVERR;
                     let is_v6 = c.cmsg_level == libc::IPPROTO_IPV6 && c.cmsg_type == IPV6_RECVERR;
+                    let offender = if is_v6 {
+                        size_of::<libc::sockaddr_in6>()
+                    } else {
+                        size_of::<libc::sockaddr_in>()
+                    };
+                    let needed = (size_of::<SockExtendedErr>() + offender) as u32;
+                    if (is_v4 || is_v6) && (c.cmsg_len as usize) < libc::CMSG_LEN(needed) as usize {
+                        return None;
+                    }
                     if is_v4 || is_v6 {
                         let ee_ptr = libc::CMSG_DATA(cmsg) as *const SockExtendedErr;
                         let ee = std::ptr::read_unaligned(ee_ptr);

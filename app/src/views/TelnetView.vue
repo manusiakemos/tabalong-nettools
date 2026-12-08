@@ -137,11 +137,13 @@ function connect() {
   connectedOnce.value = true
   const tm = term.value!
   tm.reset()
+  // Send the fitted terminal size so the server can lay out its screen.
+  refit()
   tm.writeln(`\x1b[90m${t('telnet.connecting')} ${h}:${p}\x1b[0m`)
   void task
     .start(
       `${h}:${p}`,
-      { host: h, port: p, timeoutMs: intOr(timeoutMs.value, 5000, 500) },
+      { host: h, port: p, timeoutMs: intOr(timeoutMs.value, 5000, 500), cols: tm.cols, rows: tm.rows },
       {
         onLog: (message) => {
           tm.writeln(`\x1b[90m${message}\x1b[0m`)

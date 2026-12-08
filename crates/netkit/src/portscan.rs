@@ -113,7 +113,7 @@ async fn grab_banner(mut stream: TcpStream, port: u16) -> Option<String> {
 }
 
 pub async fn run(p: PortScanParams, ctx: &Ctx) -> Result<PortScanSummary> {
-    let ip = util::resolve_host(&p.host).await?;
+    let ip = util::resolve_host(&p.host, &ctx.cancel).await?;
     let ports = parse_ports(&p.ports).map_err(Error::InvalidParams)?;
     let total = ports.len();
     let timeout = Duration::from_millis(p.timeout_ms.clamp(100, 10_000));
@@ -129,9 +129,11 @@ pub async fn run(p: PortScanParams, ctx: &Ctx) -> Result<PortScanSummary> {
     };
     let cancel = ctx.cancel.clone();
     let grab = p.grab_banner;
+    let exhausted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut results = futures::stream::iter(ports)
         .map(|port| {
             let cancel = cancel.clone();
+            let exhausted = exhausted.clone();
             async move {
                 let addr = SocketAddr::new(ip, port);
                 let outcome = util::tcp_probe(addr, timeout, &cancel).await;
@@ -141,6 +143,10 @@ pub async fn run(p: PortScanParams, ctx: &Ctx) -> Result<PortScanSummary> {
                         (PortState::Open, Some(ms(rtt)), banner)
                     }
                     TcpOutcome::Refused(rtt) => (PortState::Closed, Some(ms(rtt)), None),
+                    TcpOutcome::Failed(e) if util::is_fd_exhausted(&e) => {
+                        exhausted.store(true, std::sync::atomic::Ordering::Relaxed);
+                        (PortState::Filtered, None, None)
+                    }
                     TcpOutcome::Timeout | TcpOutcome::Failed(_) => (PortState::Filtered, None, None),
                     TcpOutcome::Cancelled => return None,
                 };
@@ -182,6 +188,9 @@ pub async fn run(p: PortScanParams, ctx: &Ctx) -> Result<PortScanSummary> {
             let eta = (done > 0).then(|| elapsed * (total - done) as u64 / done as u64);
             ctx.progress(done as u64, total as u64, eta);
         }
+    }
+    if exhausted.load(std::sync::atomic::Ordering::Relaxed) {
+        ctx.log("the system ran out of sockets; some ports may be wrongly shown as filtered, lower the concurrency");
     }
     summary.scanned = done;
     summary.open_ports.sort_unstable();

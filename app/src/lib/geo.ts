@@ -2,13 +2,14 @@
  * Optional country lookup for public IP addresses via https://api.country.is.
  *
  * Privacy rules:
- * - only literal, publicly routable IPs are ever sent (never hostnames,
- *   private, loopback, link-local, CGNAT, multicast, or reserved ranges);
+ * - only strictly valid, publicly routable IP literals are ever sent (never
+ *   hostnames, private, loopback, link-local, CGNAT, multicast, or reserved
+ *   ranges; for IPv6 only global unicast 2000::/3 minus special blocks);
  * - nothing is sent when the `ipFlags` setting is off or outside the Tauri app.
  */
 import { platform } from '@tauri-apps/plugin-os'
 import { isTauri } from './ipc'
-import { isIpv4, isIpv6 } from './net'
+import { isIpv4, parseIpv6 } from './net'
 import { useSettingsStore } from '@/stores/settings'
 
 const ENDPOINT = 'https://api.country.is/'
@@ -42,49 +43,30 @@ function isPublicIpv4(ip: string): boolean {
   return true
 }
 
-/** Expand an IPv6 literal into 8 hextets, or null if invalid. */
-function v6Hextets(ip: string): number[] | null {
-  if (!isIpv6(ip)) return null
-  let s = ip
-  // Embedded IPv4 tail (e.g. ::ffff:1.2.3.4)
-  const tail = s.match(/(\d+\.\d+\.\d+\.\d+)$/)
-  if (tail) {
-    const o = v4Octets(tail[1])
-    if (!o) return null
-    s = s.slice(0, -tail[1].length) + `${((o[0] << 8) | o[1]).toString(16)}:${((o[2] << 8) | o[3]).toString(16)}`
-  }
-  const [head, rest] = s.split('::')
-  const h = head ? head.split(':') : []
-  const r = rest !== undefined && rest !== '' ? rest.split(':') : []
-  const fill = rest !== undefined ? 8 - h.length - r.length : 0
-  const parts = [...h, ...Array(Math.max(0, fill)).fill('0'), ...r]
-  if (parts.length !== 8) return null
-  return parts.map((p) => parseInt(p, 16))
-}
-
+/**
+ * IPv6 policy: only global unicast 2000::/3 is ever sent, minus special-purpose
+ * blocks inside it. Everything else (loopback, link-local, site-local fec0::/10,
+ * ULA, multicast, IPv4-mapped/compatible, NAT64 64:ff9b::/96 and 64:ff9b:1::/48)
+ * falls outside 2000::/3 and is rejected by the first check.
+ */
 function isPublicIpv6(ip: string): boolean {
-  const x = v6Hextets(ip)
+  const x = parseIpv6(ip)
   if (!x) return false
-  if (x.every((v) => v === 0)) return false // :: unspecified
-  if (x.slice(0, 7).every((v) => v === 0) && x[7] === 1) return false // ::1 loopback
-  // IPv4-mapped ::ffff:a.b.c.d -> judge by the IPv4 address
-  if (x.slice(0, 5).every((v) => v === 0) && x[5] === 0xffff) {
-    return isPublicIpv4(`${x[6] >> 8}.${x[6] & 255}.${x[7] >> 8}.${x[7] & 255}`)
-  }
-  const first = x[0]
-  if ((first & 0xffc0) === 0xfe80) return false // fe80::/10 link-local
-  if ((first & 0xfe00) === 0xfc00) return false // fc00::/7 unique local
-  if ((first & 0xff00) === 0xff00) return false // ff00::/8 multicast
-  if (first === 0x2001 && x[1] === 0x0db8) return false // 2001:db8::/32 documentation
-  if (first === 0) return false // other ::/8 reserved forms (IPv4-compatible etc.)
+  const [a, b] = x
+  if ((a & 0xe000) !== 0x2000) return false // not 2000::/3 global unicast
+  if (a === 0x2001 && b < 0x0200) return false // 2001::/23 IANA special-purpose, incl. Teredo 2001::/32
+  if (a === 0x2001 && b === 0x0db8) return false // 2001:db8::/32 documentation
+  if (a === 0x2002) return false // 2002::/16 6to4
+  if (a === 0x3fff && b < 0x1000) return false // 3fff::/20 documentation (RFC 9637)
   return true
 }
 
 /** True only for literal, publicly routable IPv4/IPv6 addresses. Hostnames return false. */
 export function isPublicIp(raw: string | null | undefined): boolean {
   if (!raw) return false
-  const ip = raw.trim()
-  if (ip.includes('%')) return false // zone id implies link-local scope
+  // Strict literals only: no surrounding whitespace, brackets, zone ids, ports or paths.
+  const ip = raw
+  if (ip !== ip.trim()) return false
   return isPublicIpv4(ip) || isPublicIpv6(ip)
 }
 
@@ -153,8 +135,8 @@ async function fetchCountry(ip: string): Promise<string | null> {
 /** Country code (ISO 3166-1 alpha-2) for a public IP, or null. Never throws. */
 export function countryOf(raw: string | null | undefined): Promise<string | null> {
   if (!raw || !ipFlagsEnabled()) return Promise.resolve(null)
-  const ip = raw.trim().toLowerCase()
-  if (!isPublicIp(ip)) return Promise.resolve(null)
+  if (!isPublicIp(raw)) return Promise.resolve(null)
+  const ip = raw.toLowerCase()
 
   const hit = cache.get(ip)
   if (hit && (hit.country !== null || hit.until > Date.now())) return Promise.resolve(hit.country)

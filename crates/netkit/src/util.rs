@@ -34,7 +34,7 @@ pub fn clean_host(input: &str) -> String {
 }
 
 /// Resolves a host name to one address, preferring IPv4.
-pub async fn resolve_host(host: &str) -> Result<IpAddr> {
+pub async fn resolve_host(host: &str, cancel: &CancellationToken) -> Result<IpAddr> {
     let host = clean_host(host);
     if host.is_empty() {
         return Err(Error::InvalidParams("host is empty".into()));
@@ -42,10 +42,12 @@ pub async fn resolve_host(host: &str) -> Result<IpAddr> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(ip);
     }
-    let lookup = tokio::time::timeout(Duration::from_secs(8), tokio::net::lookup_host((host.as_str(), 0)))
-        .await
-        .map_err(|_| Error::Resolve(format!("{host} (timeout)")))?
-        .map_err(|e| Error::Resolve(format!("{host}: {e}")))?;
+    let lookup = tokio::select! {
+        r = tokio::time::timeout(Duration::from_secs(8), tokio::net::lookup_host((host.as_str(), 0))) => r
+            .map_err(|_| Error::Resolve(format!("{host} (timeout)")))?
+            .map_err(|e| Error::Resolve(format!("{host}: {e}")))?,
+        _ = cancel.cancelled() => return Err(Error::Cancelled),
+    };
     let addrs: Vec<SocketAddr> = lookup.collect();
     addrs
         .iter()
@@ -57,12 +59,43 @@ pub async fn resolve_host(host: &str) -> Result<IpAddr> {
 
 /// Reverse DNS through the system resolver. Returns `None` when there is no
 /// name or the lookup takes longer than `timeout`.
-pub async fn reverse_name(ip: IpAddr, timeout: Duration) -> Option<String> {
+pub async fn reverse_name(ip: IpAddr, timeout: Duration, cancel: &CancellationToken) -> Option<String> {
     let task = tokio::task::spawn_blocking(move || dns_lookup::lookup_addr(&ip).ok());
-    match tokio::time::timeout(timeout, task).await {
+    let result = tokio::select! {
+        r = tokio::time::timeout(timeout, task) => r,
+        _ = cancel.cancelled() => return None,
+    };
+    match result {
         Ok(Ok(Some(name))) if name != ip.to_string() => Some(name.trim_end_matches('.').to_string()),
         _ => None,
     }
+}
+
+/// Raises the soft open-file limit (GUI apps on macOS start at 256) so scans
+/// with high concurrency do not fail with "too many open files".
+pub fn raise_fd_limit() {
+    #[cfg(unix)]
+    // SAFETY: plain getrlimit/setrlimit calls on a stack struct.
+    unsafe {
+        let mut lim: libc::rlimit = std::mem::zeroed();
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 {
+            let want: libc::rlim_t = 4096;
+            let target = if lim.rlim_max == libc::RLIM_INFINITY {
+                want
+            } else {
+                want.min(lim.rlim_max)
+            };
+            if lim.rlim_cur < target {
+                lim.rlim_cur = target;
+                libc::setrlimit(libc::RLIMIT_NOFILE, &lim);
+            }
+        }
+    }
+}
+
+/// True for "too many open files" (EMFILE / WSAEMFILE).
+pub fn is_fd_exhausted(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(24) | Some(10024))
 }
 
 /// Sleeps for `dur` unless cancelled first. Returns `true` when cancelled.
@@ -131,7 +164,11 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_ip_literal() {
-        assert_eq!(resolve_host("127.0.0.1").await.unwrap(), IpAddr::from([127, 0, 0, 1]));
-        assert!(resolve_host("").await.is_err());
+        let cancel = CancellationToken::new();
+        assert_eq!(
+            resolve_host("127.0.0.1", &cancel).await.unwrap(),
+            IpAddr::from([127, 0, 0, 1])
+        );
+        assert!(resolve_host("", &cancel).await.is_err());
     }
 }
