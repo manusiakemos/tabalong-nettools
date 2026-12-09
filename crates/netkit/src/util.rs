@@ -98,6 +98,15 @@ pub fn is_fd_exhausted(e: &std::io::Error) -> bool {
     matches!(e.raw_os_error(), Some(24) | Some(10024))
 }
 
+/// Android 17+ blocks LAN traffic until the user grants ACCESS_LOCAL_NETWORK.
+/// An mDNS-address datagram is the cheapest way to see whether it is blocked.
+#[cfg(target_os = "android")]
+pub fn local_network_blocked() -> bool {
+    std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| s.send_to(&[0], "224.0.0.251:5353"))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 /// Sleeps for `dur` unless cancelled first. Returns `true` when cancelled.
 pub async fn sleep_or_cancel(dur: Duration, cancel: &CancellationToken) -> bool {
     tokio::select! {

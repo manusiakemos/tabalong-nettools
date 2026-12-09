@@ -171,6 +171,13 @@ fn summary<T: Serialize>(value: T) -> Result<Value> {
 
 /// Runs one tool. `input` is only used by Telnet (bytes typed in the terminal).
 pub async fn run_tool(kind: ToolKind, raw: Value, ctx: &Ctx, input: Option<mpsc::Receiver<Vec<u8>>>) -> Result<Value> {
+    #[cfg(target_os = "android")]
+    if !matches!(kind, ToolKind::Dns | ToolKind::Whois) && util::local_network_blocked() {
+        ctx.log(
+            "Android is blocking local network access. To reach devices on your Wi-Fi/LAN, \
+             allow the Nearby devices permission for this app in system Settings.",
+        );
+    }
     match kind {
         ToolKind::Ping => summary(ping::run(params(raw)?, ctx).await?),
         ToolKind::Traceroute => summary(traceroute::run(params(raw)?, ctx).await?),

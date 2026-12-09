@@ -1,4 +1,4 @@
-import { onBeforeUnmount, reactive, ref, shallowRef, triggerRef } from 'vue'
+import { onBeforeUnmount, reactive, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   isTauri,
@@ -66,7 +66,9 @@ export function useTask<K extends TaskKind>(kind: K): TaskState<K> {
   function flush() {
     frame = 0
     if (!buffer.length) return
-    const arr = items.value
+    // A new array each flush: result components get `items` as a prop, so an
+    // in-place push would not re-render them until another prop changed.
+    const arr = items.value.slice()
     for (const it of buffer) {
       if (upsertKey) {
         const key = upsertKey(it)
@@ -80,7 +82,7 @@ export function useTask<K extends TaskKind>(kind: K): TaskState<K> {
       arr.push(it)
     }
     buffer = []
-    triggerRef(items)
+    items.value = arr
   }
 
   function schedule() {

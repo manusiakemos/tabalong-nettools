@@ -139,7 +139,7 @@ Desktop mendukung seluruh fitur; mobile punya batasan dari sistem operasi yang h
 | Trace Route | Didukung | Didukung | Didukung via ICMP datagram dengan TTL, perlu diuji | Terbatas; hasil bisa kurang lengkap |
 | DNS, Whois | Penuh | Penuh | Penuh | Penuh |
 | Port Scan, Telnet | Penuh | Penuh | Penuh | Penuh |
-| LAN Scan | Ping sweep dan ARP | Ping sweep dan ARP | Perlu izin Local Network; tanpa tabel ARP, MAC tidak tersedia | Ping sweep; MAC dibatasi sejak Android 10 |
+| LAN Scan | Ping sweep dan ARP | Ping sweep dan ARP | Perlu izin Local Network; tanpa tabel ARP, MAC tidak tersedia | Ping sweep; MAC dibatasi sejak Android 10; Android 17+ butuh izin jaringan lokal (Perangkat di sekitar) |
 
 ### Strategi
 

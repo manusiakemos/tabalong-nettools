@@ -76,7 +76,7 @@ function termTheme() {
     cursorAccent: v('--grey-1200'),
     selectionBackground: `rgba(${v('--grey-50-rgb')}, .16)`,
     black: v('--grey-1000'),
-    brightBlack: v('--grey-800'),
+    brightBlack: v('--grey-600'),
     white: v('--grey-300'),
     brightWhite: v('--grey-10'),
     blue: v('--term-blue'),
