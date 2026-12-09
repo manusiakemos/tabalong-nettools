@@ -12,6 +12,7 @@ name: Release (desktop)
 #   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
 #   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
 #   WINDOWS_CERTIFICATE (base64 .pfx), WINDOWS_CERTIFICATE_PASSWORD
+#   WEB_DEPLOY_PAT                    triggers a rebuild of the website after publishing
 
 on:
   push:
@@ -176,3 +177,18 @@ jobs:
           jq -e '.platforms["darwin-aarch64"].signature and .platforms["darwin-x86_64"].signature and .platforms["windows-x86_64"].signature' latest.json
           # Publishing makes it `releases/latest`, which is what installed apps poll.
           gh api "repos/$repo/releases/$ID" -X PATCH -F draft=false -f make_latest=true --jq .html_url
+      # The website reads `releases/latest` when it is built, so it is rebuilt
+      # after every release. Skipped until WEB_DEPLOY_PAT is set (see
+      # docs/release.md) and never allowed to fail a release.
+      - name: Rebuild the website
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.WEB_DEPLOY_PAT }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::WEB_DEPLOY_PAT is not set, so the website rebuild was skipped."
+            exit 0
+          fi
+          gh api repos/manusiakemos/tabalong-nettools-web/dispatches \
+            -f event_type=nettools-release \
+            -F "client_payload[ref]=$GITHUB_REF_NAME"
