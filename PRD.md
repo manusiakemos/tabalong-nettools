@@ -177,9 +177,9 @@ Aplikasi dirilis publik di App Store dan Play Store lewat akun pengembang person
 
 - Repositori monorepo: crate `netkit`, aplikasi Tauri, dan UI Vue.
 - Setiap PR menjalankan uji unit Rust, clippy, dan type-check serta build UI.
-- Pipeline rilis desktop (`.github/workflows/release.yml`) membangun macOS (Apple silicon dan Intel) dan Windows pada setiap tag `v*`, lalu menerbitkan installer dan `latest.json` sebagai GitHub Release di repo rilis publik `manusiakemos/tabalong-nettools-releases` (kode sumber tetap privat). Build mobile diunggah ke toko aplikasi terpisah.
+- Pipeline rilis desktop (`.github/workflows/release.yml`) membangun macOS (Apple silicon dan Intel) dan Windows pada setiap tag `v*`, lalu menerbitkan installer dan `latest.json` sebagai GitHub Release di repo ini (`manusiakemos/tabalong-nettools`, publik, lisensi MIT). Build mobile diunggah ke toko aplikasi terpisah.
 - Penandatanganan: sertifikat Apple Developer, keystore Android, dan sertifikat penandatanganan kode Windows dikelola di rahasia CI, bukan di repositori.
-- Pembaruan otomatis desktop lewat Tauri updater dari `releases/latest/download/latest.json` di repo rilis publik; paket ditandatangani dengan kunci updater dan diverifikasi aplikasi sebelum dipasang. Panduan: `docs/release.md`.
+- Pembaruan otomatis desktop lewat Tauri updater dari `releases/latest/download/latest.json` di repo ini; paket ditandatangani dengan kunci updater dan diverifikasi aplikasi sebelum dipasang. Panduan: `docs/release.md`.
 
 ## Roadmap
 
@@ -223,7 +223,8 @@ Keputusan berasal dari Hafiz; asumsi dibuat agar rencana lengkap dan bisa diubah
 | Penyimpanan lokal | SQLite biasa di v1; SQLCipher ditunda ke v1.x | Keputusan |
 | Bendera negara IP | Lewat API online api.country.is (bukan database offline), dengan sakelar untuk mematikannya | Keputusan |
 | HTTP Benchmark | Masuk sebagai alat khusus desktop dengan batas 64 koneksi dan 30 detik; tidak ada di mobile | Keputusan |
-| Distribusi pembaruan desktop | GitHub Releases di repo rilis publik terpisah, bukan RustFS | Keputusan |
+| Distribusi pembaruan desktop | GitHub Releases di repo ini, bukan RustFS | Keputusan |
+| Kode sumber | Repo publik dengan lisensi MIT, karena aplikasi ini alat publik tanpa bagian internal | Keputusan |
 | Akun toko aplikasi | Akun Apple Developer personal (non-organisasi) | Keputusan |
 | Akun Google Play | Akun pengembang personal, sama seperti Apple | Keputusan |
 | Jenis rilis | Publik di toko aplikasi, bukan internal | Asumsi dari keputusan di atas |

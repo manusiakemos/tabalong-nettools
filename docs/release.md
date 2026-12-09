@@ -1,13 +1,12 @@
 # Rilis desktop dan pembaruan otomatis
 
 Aplikasi desktop (macOS dan Windows) memeriksa versi baru di
-`https://github.com/manusiakemos/tabalong-nettools-releases/releases/latest/download/latest.json`.
-Repo kode ini privat, jadi installer dan `latest.json` diterbitkan ke repo rilis
-publik terpisah yang hanya berisi Releases. Aplikasi mobile diperbarui lewat App Store
+`https://github.com/manusiakemos/tabalong-nettools/releases/latest/download/latest.json`,
+yaitu GitHub Releases repo publik ini. Aplikasi mobile diperbarui lewat App Store
 dan Play Store, bukan lewat updater ini.
 
 Alurnya: tag `v<versi>` di repo ini menjalankan `.github/workflows/release.yml`.
-Workflow membuat draft release di repo rilis, membangun dan menandatangani installer
+Workflow membuat draft release, membangun dan menandatangani installer
 macOS (Apple silicon, Intel) dan Windows, mengunggahnya bersama `latest.json`,
 memeriksa ketiga platform ada di `latest.json`, lalu menerbitkan release sebagai
 `latest`. Build berjalan berurutan (`max-parallel: 1`) karena tiap job menggabungkan
@@ -16,11 +15,10 @@ rilis yang sedang diunduh pengguna tidak pernah tertimpa. Selama masih draft, ap
 
 ## Penyiapan sekali
 
-1. **Repo rilis publik.** Buat `manusiakemos/tabalong-nettools-releases` (public) dengan
-   satu commit awal (misalnya README), karena tag release butuh commit di repo itu.
-2. **Token.** Buat fine-grained personal access token dengan akses hanya ke repo rilis,
-   izin *Contents: Read and write*. Simpan sebagai secret `RELEASES_TOKEN` di repo ini.
-3. **Kunci tanda tangan updater.** Kuncinya sudah dibuat di
+Release dibuat dengan token bawaan workflow (`permissions: contents: write`), jadi tidak
+perlu token pribadi.
+
+1. **Kunci tanda tangan updater.** Kuncinya sudah dibuat di
    `~/.tauri/tabalong-nettools.key` (password di `~/.tauri/tabalong-nettools.key.password`),
    dan kunci publiknya ada di `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
    - Simpan isi berkas kunci sebagai secret `TAURI_SIGNING_PRIVATE_KEY` dan password-nya
@@ -28,7 +26,7 @@ rilis yang sedang diunduh pengguna tidak pernah tertimpa. Selama masih draft, ap
    - Cadangkan kedua berkas di password manager. Kunci yang hilang berarti aplikasi yang
      sudah terpasang tidak bisa diperbarui lagi; pengguna harus memasang ulang manual.
    - Bila kunci diganti, perbarui `pubkey` dan rilis versi baru sebelum kunci lama dibuang.
-4. **Penandatanganan kode (disarankan).** Tanpa ini installer tetap dibangun, tetapi macOS
+2. **Penandatanganan kode (disarankan).** Tanpa ini installer tetap dibangun, tetapi macOS
    Gatekeeper dan Windows SmartScreen akan memperingatkan pengguna.
    - macOS: `APPLE_CERTIFICATE` (sertifikat Developer ID Application `.p12` dalam base64),
      `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, dan untuk notarisasi
@@ -40,7 +38,6 @@ Menyimpan secret dari terminal (contoh):
 ```sh
 gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/tabalong-nettools.key
 gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD < ~/.tauri/tabalong-nettools.key.password
-gh secret set RELEASES_TOKEN   # tempel token saat diminta
 ```
 
 ## Merilis versi baru

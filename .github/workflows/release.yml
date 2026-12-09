@@ -1,12 +1,11 @@
 name: Release (desktop)
 
 # Builds the signed desktop installers for a `v*` tag and publishes them,
-# together with the updater manifest `latest.json`, as a GitHub release in the
-# public releases repository. The in-app updater reads
-# https://github.com/<RELEASES_REPO>/releases/latest/download/latest.json
+# together with the updater manifest `latest.json`, as a GitHub release of this
+# (public) repository. The in-app updater reads
+# https://github.com/manusiakemos/tabalong-nettools/releases/latest/download/latest.json
 #
 # Required secrets (see docs/release.md):
-#   RELEASES_TOKEN                      fine-grained PAT, Contents: read/write on RELEASES_REPO
 #   TAURI_SIGNING_PRIVATE_KEY           updater signing key (bun tauri signer generate)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 # Optional (unsigned installers are built when missing):
@@ -23,13 +22,11 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-# Only the RELEASES_TOKEN secret writes anywhere; the default token stays read-only.
+# Releases are created with the workflow token, which needs write access to contents.
 permissions:
-  contents: read
+  contents: write
 
 env:
-  RELEASES_OWNER: manusiakemos
-  RELEASES_REPO: tabalong-nettools-releases
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -53,10 +50,10 @@ jobs:
       - name: Create or reuse the draft release
         id: create
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          repo="$RELEASES_OWNER/$RELEASES_REPO"
+          repo="$GITHUB_REPOSITORY"
           published=$(gh api "repos/$repo/releases" --jq ".[] | select(.tag_name == \"$TAG\" and .draft == false) | .id" | head -n1)
           if [ -n "$published" ]; then
             echo "::error::$TAG is already published in $repo; bump the version instead of overwriting a live release"
@@ -65,7 +62,7 @@ jobs:
           id=$(gh api "repos/$repo/releases" --jq ".[] | select(.tag_name == \"$TAG\" and .draft == true) | .id" | head -n1)
           if [ -z "$id" ]; then
             id=$(gh api "repos/$repo/releases" -X POST \
-              -f tag_name="$TAG" -f name="Tabalong NetTools $TAG" \
+              -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" -f name="Tabalong NetTools $TAG" \
               -f body="Installer desktop Tabalong NetTools $TAG. Aplikasi desktop memperbarui diri secara otomatis." \
               -F draft=true --jq .id)
           fi
@@ -148,12 +145,10 @@ jobs:
 
       - uses: tauri-apps/tauri-action@v1
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          owner: ${{ env.RELEASES_OWNER }}
-          repo: ${{ env.RELEASES_REPO }}
           releaseId: ${{ needs.draft.outputs.release_id }}
           tagName: ${{ needs.draft.outputs.tag }}
           releaseDraft: true
@@ -170,10 +165,10 @@ jobs:
     steps:
       - name: Check latest.json and publish
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           ID: ${{ needs.draft.outputs.release_id }}
         run: |
-          repo="$RELEASES_OWNER/$RELEASES_REPO"
+          repo="$GITHUB_REPOSITORY"
           gh api "repos/$repo/releases/$ID" --jq '.assets[].name' | tee assets.txt
           grep -qx 'latest.json' assets.txt || { echo "::error::latest.json missing"; exit 1; }
           url=$(gh api "repos/$repo/releases/$ID" --jq '.assets[] | select(.name == "latest.json") | .url')
