@@ -156,4 +156,4 @@ To try it: open Ping, enter 1.1.1.1 and tap Start; or open DNS Lookup and look u
   (sudah tercatat sebagai mitigasi di PRD).
 - Tangkapan layar: Play minimal 2 per jenis perangkat; App Store untuk iPhone 6,9" (dan iPad bila iPad
   didukung). Gambar aplikasi di repo situs (`src/assets/app/`) bisa dipakai sebagai dasar.
-- Ikon 512 x 512 (Play) dan feature graphic 1024 x 500 (Play) dari `app-icon.svg`.
+- Ikon 512 x 512 (Play) dan feature graphic 1024 x 500 (Play) dari `app-icon-mobile.svg` (full-bleed; Play menambahkan sudut membulat sendiri).
