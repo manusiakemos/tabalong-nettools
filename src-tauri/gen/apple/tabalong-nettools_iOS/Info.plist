@@ -40,6 +40,8 @@
 		<string>_companion-link._tcp</string>
 		<string>_homekit._tcp</string>
 	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

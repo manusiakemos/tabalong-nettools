@@ -176,8 +176,8 @@ Aplikasi dirilis publik di App Store dan Play Store lewat akun pengembang person
 ### CI/CD
 
 - Repositori monorepo: crate `netkit`, aplikasi Tauri, dan UI Vue.
-- Setiap PR menjalankan uji unit Rust, clippy, dan type-check serta build UI.
-- Pipeline rilis desktop (`.github/workflows/release.yml`) membangun macOS (Apple silicon dan Intel) dan Windows pada setiap tag `v*`, lalu menerbitkan installer dan `latest.json` sebagai GitHub Release di repo ini (`manusiakemos/tabalong-nettools`, publik, lisensi MIT). Build mobile diunggah ke toko aplikasi terpisah.
+- Setiap PR menjalankan uji unit Rust, clippy, type-check dan build UI, serta build APK Android (tanpa tanda tangan) dan build simulator iOS.
+- Pipeline rilis desktop (`.github/workflows/release.yml`) membangun macOS (Apple silicon dan Intel) dan Windows pada setiap tag `v*`, lalu menerbitkan installer dan `latest.json` sebagai GitHub Release di repo ini (`manusiakemos/tabalong-nettools`, publik, lisensi MIT). Pipeline rilis mobile (`.github/workflows/release-mobile.yml`) pada tag yang sama membangun AAB dan APK Android bertanda tangan upload key serta IPA iOS, lalu mengunggahnya ke jalur *Internal testing* Google Play (sebagai draft) dan TestFlight bila secret-nya ada. Panduan: `docs/release-mobile.md`; teks halaman toko dan jawaban formulir privasi: `docs/store-listing.md`.
 - Penandatanganan: sertifikat Apple Developer, keystore Android, dan sertifikat penandatanganan kode Windows dikelola di rahasia CI, bukan di repositori.
 - Pembaruan otomatis desktop lewat Tauri updater dari `releases/latest/download/latest.json` di repo ini; paket ditandatangani dengan kunci updater dan diverifikasi aplikasi sebelum dipasang. Panduan: `docs/release.md`.
 

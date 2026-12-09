@@ -58,6 +58,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         CFBundleShortVersionString: 0.1.0
         CFBundleVersion: "0.1.0"
+        ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: Tabalong NetTools memindai jaringan lokal untuk menemukan perangkat (LAN Scan) dan menguji perangkat di jaringan Anda.
         NSBonjourServices:
           - _http._tcp
