@@ -70,7 +70,7 @@ jobs:
           bun install --frozen-lockfile
           cd app && bun install --frozen-lockfile
       - name: Android SDK platform
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" > /dev/null
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" > /dev/null
 
       - name: Upload key
         if: env.ANDROID_KEY_BASE64 != ''
