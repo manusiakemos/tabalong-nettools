@@ -26,6 +26,13 @@ bun run tauri build                # installer desktop
 
 Untuk Android, set `NDK_HOME` ke folder NDK yang terpasang.
 
+Build `dev` di perangkat mengambil tampilan dari dev server di komputer; kalau server itu mati, aplikasi menampilkan "Failed to request http://localhost:1420". Untuk APK yang berdiri sendiri:
+
+```sh
+bun run tauri android build --debug --apk --target aarch64
+adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+```
+
 ## Pemeriksaan
 
 ```sh
@@ -41,5 +48,7 @@ CI (`.github/workflows/ci.yml`) menjalankan semuanya di Linux, plus clippy dan t
 
 - **Ping dan Trace Route** memakai socket ICMP datagram tanpa root (macOS, iOS, Linux, Android) atau `IcmpSendEcho` (Windows, IPv4). Bila ICMP tidak tersedia, Ping otomatis beralih ke TCP ping.
 - **LAN Scan** memakai ping sweep, probe TCP, dan mDNS. MAC hanya tersedia di desktop (tabel ARP). Di iOS, mDNS lewat socket multicast butuh entitlement `com.apple.developer.networking.multicast` dari Apple. Tanpa entitlement itu, LAN Scan tetap berjalan, tapi tanpa mDNS.
+- **Android 17+** memblokir akses ke alamat lokal sampai pengguna memberi izin `ACCESS_LOCAL_NETWORK` (di sistem tampil sebagai "Perangkat di sekitar"). Aplikasi memintanya saat dibuka; bila ditolak, alat menampilkan keterangan.
+- **Emulator Android** merusak balasan ICMP dari internet dan tidak meneruskan TTL exceeded. Uji Ping ke `10.0.2.2`; Trace Route hanya bisa diuji di perangkat asli.
 - **Bendera negara IP** memanggil `https://api.country.is` dari UI, hanya untuk IP publik, dan bisa dimatikan di Pengaturan.
 - **Penyimpanan**: SQLite biasa di direktori data aplikasi (tanpa enkripsi tingkat aplikasi di v1).
