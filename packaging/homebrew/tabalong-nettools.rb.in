@@ -7,8 +7,7 @@ cask "tabalong-nettools" do
   sha256 arm:   "@SHA_ARM@",
          intel: "@SHA_INTEL@"
 
-  url "https://github.com/@REPO@/releases/download/v#{version}/@FILE_PATTERN@",
-      verified: "github.com/@REPO@/"
+  url "https://github.com/@REPO@/releases/download/v#{version}/@FILE_PATTERN@"
   name "Tabalong NetTools"
   desc "Network diagnostic tools: ping, traceroute, DNS, port scan, whois, telnet"
   homepage "https://github.com/@REPO@"
@@ -19,13 +18,15 @@ cask "tabalong-nettools" do
   end
 
   auto_updates true
-  depends_on macos: ">= :big_sur"
+  depends_on macos: :big_sur
 
   app "Tabalong NetTools.app"
 
   zap trash: [
     "~/Library/Application Support/id.go.tabalongkab.nettools",
     "~/Library/Caches/id.go.tabalongkab.nettools",
+    "~/Library/HTTPStorages/id.go.tabalongkab.nettools",
+    "~/Library/Logs/id.go.tabalongkab.nettools",
     "~/Library/Preferences/id.go.tabalongkab.nettools.plist",
     "~/Library/Saved Application State/id.go.tabalongkab.nettools.savedState",
     "~/Library/WebKit/id.go.tabalongkab.nettools",
