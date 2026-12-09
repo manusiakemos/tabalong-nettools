@@ -9,27 +9,26 @@ export interface Stat {
   ip?: string | null
 }
 defineProps<{ stats: Stat[]; title?: string }>()
+
+const dot = { good: 'bg-accent-green', warn: 'bg-accent-yellow', bad: 'bg-accent-red' } as const
 </script>
 
 <template>
-  <section class="rounded-lg border bg-card">
-    <h3 v-if="title" class="border-b px-4 py-2.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-      {{ title }}
-    </h3>
-    <dl class="grid grid-cols-2 gap-px overflow-hidden rounded-b-lg bg-border sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))]">
-      <div v-for="s in stats" :key="s.label" class="flex min-w-0 flex-col gap-0.5 bg-card px-4 py-3">
-        <dt class="truncate text-xs text-muted-foreground">{{ s.label }}</dt>
-        <dd
-          class="flex min-w-0 items-center font-mono text-base font-medium tabular"
-          :class="{
-            'text-success': s.tone === 'good',
-            'text-warning': s.tone === 'warn',
-            'text-destructive': s.tone === 'bad',
-          }"
-          :title="s.value"
-        >
+  <!-- Summary card: --surface-container, 24px radius, no border; tiles separated by --outline-variant. -->
+  <section class="overflow-hidden rounded-lg bg-surface-container">
+    <h3 v-if="title" class="section-label px-6 pt-5 pb-1">{{ title }}</h3>
+    <dl class="grid grid-cols-2 medium:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
+      <div v-for="s in stats" :key="s.label" class="flex min-w-0 flex-col gap-1 px-6 py-4">
+        <dt class="truncate text-xs text-on-surface-variant">{{ s.label }}</dt>
+        <dd class="flex min-w-0 items-center gap-2 font-mono text-md tabular" :title="s.value">
+          <span
+            v-if="s.tone && s.tone !== 'default'"
+            class="size-2 shrink-0 rounded-full"
+            :class="dot[s.tone]"
+            aria-hidden="true"
+          />
           <span class="truncate">{{ s.value }}</span>
-          <IpFlag v-if="s.ip" :ip="s.ip" />
+          <IpFlag v-if="s.ip" :ip="s.ip" class="!ml-0" />
         </dd>
       </div>
     </dl>

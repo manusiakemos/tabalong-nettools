@@ -251,6 +251,35 @@ fn setting_set(state: State<'_, AppState>, key: String, value: String) -> Result
     Ok(())
 }
 
+/// WKWebView shrinks the layout viewport by the safe-area insets by default
+/// (`contentInsetAdjustmentBehavior = .automatic`), which leaves an empty band
+/// at the bottom even with `viewport-fit=cover`. The UI handles safe areas
+/// itself through `env(safe-area-inset-*)`, so turn the adjustment off.
+#[cfg(target_os = "ios")]
+fn disable_ios_inset_adjustment(app: &tauri::App) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    const UI_SCROLL_VIEW_CONTENT_INSET_ADJUSTMENT_NEVER: isize = 2;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.with_webview(|webview| {
+            // SAFETY: `inner()` is the WKWebView on iOS; `scrollView` and
+            // `setContentInsetAdjustmentBehavior:` are standard UIKit selectors,
+            // and Tauri runs this closure on the main thread.
+            unsafe {
+                let wk = webview.inner() as *mut AnyObject;
+                if wk.is_null() {
+                    return;
+                }
+                let scroll: *mut AnyObject = msg_send![wk, scrollView];
+                if !scroll.is_null() {
+                    let _: () = msg_send![scroll, setContentInsetAdjustmentBehavior: UI_SCROLL_VIEW_CONTENT_INSET_ADJUSTMENT_NEVER];
+                }
+            }
+        });
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -264,6 +293,8 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let conn = db::open(&dir.join("nettools.db"))?;
             let _ = db::apply_retention(&conn);
+            #[cfg(target_os = "ios")]
+            disable_ios_inset_adjustment(app);
             app.manage(AppState {
                 db: Mutex::new(conn),
                 tasks: Mutex::new(HashMap::new()),

@@ -7,11 +7,7 @@ const props = defineProps<LabelProps & { class?: HTMLAttributes['class'] }>()
 </script>
 
 <template>
-  <Label
-    data-slot="label"
-    :for="props.for"
-    :class="cn('text-sm font-medium leading-none text-foreground select-none', props.class)"
-  >
+  <Label data-slot="label" :for="props.for" :class="cn('text-sm font-medium text-on-surface select-none', props.class)">
     <slot />
   </Label>
 </template>

@@ -44,7 +44,7 @@ const stats = computed(() => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="d in devices" :key="d.ip" :class="[tbl.row, d.isSelf ? 'bg-primary/5' : '']">
+          <tr v-for="d in devices" :key="d.ip" :class="[tbl.row, d.isSelf ? 'bg-surface-container' : '']">
             <td :class="tbl.td" class="font-medium">
               {{ d.ip }}
               <Badge v-if="d.isSelf" variant="default" class="ml-1.5 font-sans">{{ t('lanscan.self') }}</Badge>
@@ -55,7 +55,7 @@ const stats = computed(() => {
             <td :class="tbl.td">
               <div class="flex flex-wrap gap-1">
                 <Badge v-for="s in d.services" :key="s" variant="secondary" class="font-mono">{{ s }}</Badge>
-                <span v-if="!d.services.length" class="text-muted-foreground">-</span>
+                <span v-if="!d.services.length" class="text-on-surface-variant">-</span>
               </div>
             </td>
           </tr>
@@ -67,10 +67,10 @@ const stats = computed(() => {
         <div class="flex items-baseline gap-3">
           <span class="font-mono font-medium tabular">{{ d.ip }}</span>
           <Badge v-if="d.isSelf" variant="default">{{ t('lanscan.self') }}</Badge>
-          <span class="ml-auto font-mono text-xs text-muted-foreground tabular">{{ fmtMs(d.rttMs) }}</span>
+          <span class="ml-auto font-mono text-xs text-on-surface-variant tabular">{{ fmtMs(d.rttMs) }}</span>
         </div>
         <p v-if="d.hostname" class="truncate text-sm">{{ d.hostname }}</p>
-        <p v-if="d.mac" class="font-mono text-xs text-muted-foreground uppercase">{{ d.mac }}</p>
+        <p v-if="d.mac" class="font-mono text-xs text-on-surface-variant uppercase">{{ d.mac }}</p>
         <div v-if="d.services.length" class="flex flex-wrap gap-1 pt-0.5">
           <Badge v-for="s in d.services" :key="s" variant="secondary" class="font-mono">{{ s }}</Badge>
         </div>

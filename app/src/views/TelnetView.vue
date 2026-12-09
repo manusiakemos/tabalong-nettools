@@ -62,19 +62,50 @@ function remPx() {
   return parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
 }
 
-onMounted(() => {
+/**
+ * Terminal palette from Antigravity tokens (`.term-win` / `.term-body`):
+ * always dark, in both themes.
+ */
+function termTheme() {
+  const css = getComputedStyle(document.documentElement)
+  const v = (name: string) => css.getPropertyValue(name).trim()
+  return {
+    background: v('--grey-1200'),
+    foreground: v('--grey-300'),
+    cursor: v('--grey-10'),
+    cursorAccent: v('--grey-1200'),
+    selectionBackground: `rgba(${v('--grey-50-rgb')}, .16)`,
+    black: v('--grey-1000'),
+    brightBlack: v('--grey-800'),
+    white: v('--grey-300'),
+    brightWhite: v('--grey-10'),
+    blue: v('--term-blue'),
+    brightBlue: v('--term-blue'),
+    green: v('--term-green'),
+    brightGreen: v('--term-green'),
+    red: v('--term-red'),
+    brightRed: v('--term-red'),
+    yellow: v('--accent-yellow'),
+    brightYellow: v('--accent-yellow'),
+  }
+}
+
+onMounted(async () => {
+  // xterm measures glyphs once at open(); make sure the bundled mono font is ready.
+  try {
+    await document.fonts.load(`${Math.round(remPx() * 0.8125)}px "Google Sans Code"`)
+  } catch {
+    /* fall back to whatever is available */
+  }
+  if (!termEl.value) return
   const t0 = new Terminal({
     cursorBlink: true,
     convertEol: false,
     scrollback: 5000,
     fontSize: Math.round(remPx() * 0.8125),
     fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-mono') || 'monospace',
-    theme: {
-      background: '#101315',
-      foreground: '#d9dee2',
-      cursor: '#5fd4c4',
-      selectionBackground: '#2f5d59',
-    },
+    lineHeight: 1.25,
+    theme: termTheme(),
     allowProposedApi: false,
   })
   fit = new FitAddon()
@@ -248,9 +279,9 @@ useToolQuery('telnet', {
 </script>
 
 <template>
-  <div class="mx-auto flex h-full w-full max-w-5xl flex-col gap-3 p-4 md:p-6">
-    <form class="flex flex-col gap-3 rounded-lg border bg-card p-3 md:p-4" novalidate @submit.prevent="requestConnect">
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
+  <div class="mx-auto flex h-full w-full max-w-5xl flex-col gap-3 p-4 medium:p-6">
+    <form class="flex flex-col gap-4 rounded-lg bg-surface-container p-4 medium:p-6" novalidate @submit.prevent="requestConnect">
+      <div class="flex flex-col gap-4 medium:flex-row medium:items-end">
         <div class="flex min-w-0 flex-1 gap-3">
           <Field :label="t('target.host')" for="tn-host" class="flex-1">
             <Input
@@ -271,8 +302,7 @@ useToolQuery('telnet', {
         </div>
         <Button
           type="submit"
-          class="sm:w-36"
-          :variant="task.running ? 'destructive' : 'default'"
+          class="medium:min-w-36"
           :disabled="task.stopping || (!task.running && !canConnect)"
         >
           <LoaderCircle v-if="task.stopping" class="animate-spin" />
@@ -284,13 +314,13 @@ useToolQuery('telnet', {
       <Collapsible v-model:open="advancedOpen">
         <CollapsibleTrigger
           type="button"
-          class="tap -mx-1 flex items-center gap-1.5 rounded-md px-1 text-sm text-muted-foreground hover:text-foreground md:min-h-8"
+          class="state-layer -ml-3 inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-sm text-on-surface-variant hover:text-on-surface medium:min-h-9"
         >
-          <ChevronDown class="size-4 transition-transform" :class="advancedOpen ? '' : '-rotate-90'" />
+          <ChevronDown class="size-4 transition-transform duration-300 ease-out-quint" :class="advancedOpen ? '' : '-rotate-90'" />
           {{ t('common.advanced') }}
         </CollapsibleTrigger>
-        <CollapsibleContent class="overflow-hidden">
-          <div class="grid grid-cols-2 gap-3 border-t pt-3 sm:grid-cols-4">
+        <CollapsibleContent class="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
+          <div class="grid grid-cols-1 gap-4 border-t border-outline-variant pt-4 min-[420px]:grid-cols-2 medium:grid-cols-4">
             <Field :label="t('telnet.timeout')" for="tn-timeout">
               <Input id="tn-timeout" v-model.number="timeoutMs" class="font-mono" type="number" min="500" step="500" inputmode="numeric" :disabled="task.running" />
             </Field>
@@ -301,23 +331,24 @@ useToolQuery('telnet', {
 
     <TaskNotice v-if="task.status === 'error'" :status="task.status" :error="task.error" />
 
-    <div class="flex min-h-[16rem] flex-1 flex-col overflow-hidden rounded-lg border bg-[#101315]">
-      <div class="flex items-center gap-1 border-b border-white/10 px-2 py-1 text-[#9aa4ab]">
-        <span class="flex items-center gap-2 px-1 font-mono text-xs">
-          <span class="size-2 rounded-full" :class="task.running ? 'bg-emerald-400' : 'bg-white/25'" />
+    <!-- Antigravity `.term-win`: always dark, 12px radius, hairline border -->
+    <div class="flex min-h-[16rem] flex-1 flex-col overflow-hidden rounded-[12px] border border-[rgba(var(--grey-50-rgb),.12)] bg-terminal">
+      <div class="flex items-center gap-1 border-b border-[rgba(var(--grey-50-rgb),.06)] py-1 pr-1 pl-4 text-terminal-fg">
+        <span class="flex min-w-0 items-center gap-2 font-mono text-xs">
+          <span class="size-2 shrink-0 rounded-full" :class="task.running ? 'bg-accent-green' : 'bg-[var(--grey-800)]'" />
           {{ task.running ? task.target : t('telnet.idle') }}
         </span>
         <div class="ml-auto flex items-center">
-          <button type="button" class="tap inline-flex items-center justify-center rounded hover:bg-white/10 md:min-h-8 md:min-w-8" :title="t('telnet.copySelection')" :aria-label="t('telnet.copySelection')" @click="copySelection">
+          <button type="button" class="tap inline-flex items-center justify-center rounded-full text-terminal-fg transition-colors hover:bg-[rgba(var(--grey-50-rgb),.08)] hover:text-terminal-hl disabled:opacity-40 medium:min-h-9 medium:min-w-9" :title="t('telnet.copySelection')" :aria-label="t('telnet.copySelection')" @click="copySelection">
             <Copy class="size-4" />
           </button>
-          <button type="button" class="tap inline-flex items-center justify-center rounded hover:bg-white/10 disabled:opacity-40 md:min-h-8 md:min-w-8" :disabled="!task.running" :title="t('telnet.paste')" :aria-label="t('telnet.paste')" @click="paste">
+          <button type="button" class="tap inline-flex items-center justify-center rounded-full text-terminal-fg transition-colors hover:bg-[rgba(var(--grey-50-rgb),.08)] hover:text-terminal-hl disabled:opacity-40 medium:min-h-9 medium:min-w-9" :disabled="!task.running" :title="t('telnet.paste')" :aria-label="t('telnet.paste')" @click="paste">
             <ClipboardPaste class="size-4" />
           </button>
-          <button type="button" class="tap inline-flex items-center justify-center rounded hover:bg-white/10 md:min-h-8 md:min-w-8" :title="t('telnet.clear')" :aria-label="t('telnet.clear')" @click="clearScreen">
+          <button type="button" class="tap inline-flex items-center justify-center rounded-full text-terminal-fg transition-colors hover:bg-[rgba(var(--grey-50-rgb),.08)] hover:text-terminal-hl disabled:opacity-40 medium:min-h-9 medium:min-w-9" :title="t('telnet.clear')" :aria-label="t('telnet.clear')" @click="clearScreen">
             <Eraser class="size-4" />
           </button>
-          <button type="button" class="tap inline-flex items-center justify-center rounded hover:bg-white/10 disabled:opacity-40 md:min-h-8 md:min-w-8" :disabled="!connectedOnce" :title="t('telnet.saveLog')" :aria-label="t('telnet.saveLog')" @click="saveLog">
+          <button type="button" class="tap inline-flex items-center justify-center rounded-full text-terminal-fg transition-colors hover:bg-[rgba(var(--grey-50-rgb),.08)] hover:text-terminal-hl disabled:opacity-40 medium:min-h-9 medium:min-w-9" :disabled="!connectedOnce" :title="t('telnet.saveLog')" :aria-label="t('telnet.saveLog')" @click="saveLog">
             <FileDown class="size-4" />
           </button>
         </div>
@@ -326,13 +357,13 @@ useToolQuery('telnet', {
     </div>
 
     <!-- Control keys for touch keyboards -->
-    <div class="flex gap-1.5 overflow-x-auto md:hidden" role="toolbar" :aria-label="t('telnet.ctrl')">
+    <div class="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 medium:hidden" role="toolbar" :aria-label="t('telnet.ctrl')">
       <Button
         type="button"
         size="sm"
         :variant="ctrlArmed ? 'default' : 'outline'"
         :aria-pressed="ctrlArmed"
-        class="font-mono"
+        class="shrink-0 font-mono"
         :disabled="!task.running"
         @click="(ctrlArmed = !ctrlArmed), term?.focus()"
       >
@@ -344,7 +375,7 @@ useToolQuery('telnet', {
         type="button"
         size="sm"
         variant="outline"
-        class="font-mono"
+        class="shrink-0 font-mono"
         :disabled="!task.running"
         :aria-label="t(`telnet.${k.label}`)"
         @click="key(k.seq)"
@@ -368,7 +399,7 @@ useToolQuery('telnet', {
       <DialogContent class="max-w-md">
         <DialogHeader>
           <DialogTitle class="flex items-center gap-2">
-            <ShieldAlert class="size-5 text-warning" />
+            <ShieldAlert class="size-5" :stroke-width="1.7" />
             {{ t('telnet.warnTitle') }}
           </DialogTitle>
           <DialogDescription class="pt-1 leading-relaxed">{{ t('telnet.warnBody') }}</DialogDescription>

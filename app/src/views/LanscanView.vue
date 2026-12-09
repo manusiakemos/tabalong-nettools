@@ -88,7 +88,7 @@ useToolQuery('lanscan', {
           :disabled="task.running"
         />
       </Field>
-      <Field v-if="interfaces.length > 1" :label="t('lanscan.interface')" for="lan-if" class="sm:w-56">
+      <Field v-if="interfaces.length > 1" :label="t('lanscan.interface')" for="lan-if" class="medium:w-56">
         <NativeSelect id="lan-if" v-model="cidr" :disabled="task.running">
           <option v-for="i in interfaces" :key="i.name + i.cidr" :value="i.cidr">{{ i.name }} - {{ i.cidr }}</option>
         </NativeSelect>
@@ -110,13 +110,13 @@ useToolQuery('lanscan', {
           @input="concurrencyTouched = true"
         />
       </Field>
-      <div class="flex items-center gap-3 self-end pb-2">
+      <div class="flex min-h-11 items-center gap-3 self-end">
         <Switch id="lan-mdns" v-model="opts.mdns" />
         <Label for="lan-mdns">{{ t('lanscan.mdns') }}</Label>
       </div>
     </template>
     <template #notice>
-      <p v-if="noArp" class="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">{{ t('lanscan.noMac') }}</p>
+      <p v-if="noArp" class="flex gap-3 rounded-lg bg-surface-container px-5 py-3 text-sm text-on-surface-variant">{{ t('lanscan.noMac') }}</p>
     </template>
     <LanscanResults :items="task.items" :summary="task.summary" :running="task.running" />
   </ToolPage>

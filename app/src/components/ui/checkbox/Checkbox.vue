@@ -16,9 +16,9 @@ const model = defineModel<boolean>({ default: false })
     :model-value="model"
     :class="
       cn(
-        'peer size-5 shrink-0 rounded-[4px] border border-input bg-card transition-colors',
-        'data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground',
-        'disabled:cursor-not-allowed disabled:opacity-50',
+        'peer size-[18px] shrink-0 rounded-xs border-2 border-on-surface-variant bg-transparent transition-colors duration-150 ease-out-quad',
+        'data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-on-primary',
+        'disabled:cursor-not-allowed disabled:opacity-40',
         props.class,
       )
     "

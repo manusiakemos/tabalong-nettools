@@ -67,21 +67,21 @@ const rows = computed(() => (props.items.length > MAX_ROWS ? props.items.slice(-
           <tr>
             <th :class="tbl.th" class="w-14">{{ t('ping.seq') }}</th>
             <th :class="tbl.th">{{ t('ping.ip') }}</th>
-            <th :class="tbl.th" class="hidden sm:table-cell">{{ t('ping.method') }}</th>
-            <th :class="tbl.th" class="hidden sm:table-cell">{{ t('ping.bytes') }}</th>
+            <th :class="tbl.th" class="hidden medium:table-cell">{{ t('ping.method') }}</th>
+            <th :class="tbl.th" class="hidden medium:table-cell">{{ t('ping.bytes') }}</th>
             <th :class="tbl.th">{{ t('ping.ttl') }}</th>
             <th :class="tbl.th" class="text-right">{{ t('ping.rtt') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="i in rows" :key="i.seq" :class="tbl.row">
-            <td :class="tbl.td" class="text-muted-foreground">{{ i.seq }}</td>
-            <td :class="tbl.td" class="max-w-[10rem] truncate sm:max-w-none">{{ i.ip }}<IpFlag :ip="i.ip" /></td>
-            <td :class="tbl.td" class="hidden uppercase sm:table-cell">{{ i.method }}</td>
-            <td :class="tbl.td" class="hidden sm:table-cell">{{ i.bytes ?? '-' }}</td>
+            <td :class="tbl.td" class="text-on-surface-variant">{{ i.seq }}</td>
+            <td :class="tbl.td" class="max-w-[10rem] truncate medium:max-w-none">{{ i.ip }}<IpFlag :ip="i.ip" /></td>
+            <td :class="tbl.td" class="hidden uppercase medium:table-cell">{{ i.method }}</td>
+            <td :class="tbl.td" class="hidden medium:table-cell">{{ i.bytes ?? '-' }}</td>
             <td :class="tbl.td">{{ i.ttl ?? '-' }}</td>
             <td
-              :class="[tbl.td, i.ok ? '' : 'text-destructive']"
+              :class="[tbl.td, i.ok ? '' : 'text-error']"
               class="max-w-[12rem] truncate text-right"
               :title="i.ok ? undefined : i.note || t('ping.timeoutRow')"
             >

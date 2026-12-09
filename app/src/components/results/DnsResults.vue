@@ -57,8 +57,8 @@ const stats = computed(() =>
       <li v-for="(r, i) in items" :key="i" :class="tbl.card">
         <div class="flex items-center gap-2">
           <Badge variant="secondary" class="font-mono">{{ r.recordType }}</Badge>
-          <span class="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{{ r.name }}</span>
-          <span class="font-mono text-xs text-muted-foreground tabular">TTL {{ r.ttl }}</span>
+          <span class="min-w-0 flex-1 truncate font-mono text-xs text-on-surface-variant">{{ r.name }}</span>
+          <span class="font-mono text-xs text-on-surface-variant tabular">TTL {{ r.ttl }}</span>
         </div>
         <p class="font-mono text-sm break-all select-text">{{ r.value }}<IpFlag v-if="addrIp(r)" :ip="addrIp(r)" /></p>
       </li>

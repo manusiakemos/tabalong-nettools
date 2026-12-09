@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { ShieldCheck } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import AppMark from './AppMark.vue'
 import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
 import { errorMessage } from '@/lib/format'
@@ -36,19 +37,23 @@ async function accept() {
   <Dialog v-model:open="open">
     <DialogContent class="max-w-md" :show-close="!firstRun" :dismissable="!firstRun">
       <DialogHeader>
+        <AppMark v-if="firstRun" :size="40" class="mb-2" />
         <DialogTitle class="flex items-center gap-2">
-          <ShieldCheck class="size-5 text-primary" />
+          <ShieldCheck v-if="!firstRun" class="size-5" :stroke-width="1.7" />
           {{ firstRun ? t('terms.title') : t('settings.terms') }}
         </DialogTitle>
         <DialogDescription class="sr-only">{{ t('terms.body1') }}</DialogDescription>
       </DialogHeader>
       <div class="flex flex-col gap-3 text-sm leading-relaxed">
         <p>{{ t('terms.body1') }}</p>
-        <p class="rounded-md border-l-2 border-warning bg-warning/10 px-3 py-2 font-medium">{{ t('terms.body2') }}</p>
-        <p class="text-muted-foreground">{{ t('terms.body3') }}</p>
+        <p class="flex gap-3 rounded-md bg-surface-container px-4 py-3 font-medium">
+          <span class="mt-[0.45rem] size-2 shrink-0 rounded-full bg-accent-yellow" aria-hidden="true" />
+          <span>{{ t('terms.body2') }}</span>
+        </p>
+        <p class="text-on-surface-variant">{{ t('terms.body3') }}</p>
       </div>
       <DialogFooter>
-        <Button v-if="firstRun" class="w-full sm:w-auto" @click="accept">{{ t('terms.accept') }}</Button>
+        <Button v-if="firstRun" class="w-full medium:w-auto" @click="accept">{{ t('terms.accept') }}</Button>
         <Button v-else variant="outline" @click="ui.termsOpen = false">{{ t('common.close') }}</Button>
       </DialogFooter>
     </DialogContent>

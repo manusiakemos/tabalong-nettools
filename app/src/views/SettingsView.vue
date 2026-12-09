@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getVersion } from '@tauri-apps/api/app'
 import { platform } from '@tauri-apps/plugin-os'
-import { ChevronRight, Monitor, Moon, Plus, ShieldCheck, Sun, X } from 'lucide-vue-next'
+import { FileText, Monitor, Moon, Plus, Server as ServerIcon, ShieldCheck, Sun, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
+import { SegmentedButtons, type SegmentOption } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import Field from '@/components/Field.vue'
+import ListItem from '@/components/ListItem.vue'
+import AppMark from '@/components/AppMark.vue'
 import { LOCALES, type Locale } from '@/i18n'
 import { isTauri } from '@/lib/ipc'
 import { isIp } from '@/lib/net'
@@ -37,11 +40,11 @@ onMounted(async () => {
   }
 })
 
-const themes: { value: Theme; icon: typeof Sun; key: string }[] = [
-  { value: 'system', icon: Monitor, key: 'settings.themeSystem' },
-  { value: 'light', icon: Sun, key: 'settings.themeLight' },
-  { value: 'dark', icon: Moon, key: 'settings.themeDark' },
-]
+const themeOptions = computed<SegmentOption<Theme>[]>(() => [
+  { value: 'system', icon: Monitor, label: t('settings.themeSystem') },
+  { value: 'light', icon: Sun, label: t('settings.themeLight') },
+  { value: 'dark', icon: Moon, label: t('settings.themeDark') },
+])
 
 async function update<K extends keyof Settings>(key: K, value: Settings[K]) {
   try {
@@ -73,33 +76,25 @@ async function addResolver() {
   }
 }
 
-const section = 'overflow-hidden rounded-lg border bg-card'
-const heading = 'mb-2 px-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase'
-const row = 'flex flex-col gap-3 border-b px-4 py-4 last:border-b-0'
+const section = 'overflow-hidden rounded-lg bg-surface-container'
+const heading = 'section-label mb-2 px-2'
+const row = 'flex flex-col gap-3 border-b border-outline-variant px-5 py-5 last:border-b-0 medium:px-6'
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 md:p-6">
+  <div class="mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 medium:p-6">
     <section>
       <h2 :class="heading">{{ t('settings.appearance') }}</h2>
       <div :class="section">
         <div :class="row">
           <span class="text-sm font-medium">{{ t('settings.theme') }}</span>
-          <div class="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1" role="radiogroup" :aria-label="t('settings.theme')">
-            <button
-              v-for="th in themes"
-              :key="th.value"
-              type="button"
-              role="radio"
-              :aria-checked="settings.values.theme === th.value"
-              class="tap flex items-center justify-center gap-2 rounded-md px-2 text-sm transition-colors md:min-h-9"
-              :class="settings.values.theme === th.value ? 'bg-card font-medium shadow-sm' : 'text-muted-foreground hover:text-foreground'"
-              @click="update('theme', th.value)"
-            >
-              <component :is="th.icon" class="size-4" />
-              <span class="truncate">{{ t(th.key) }}</span>
-            </button>
-          </div>
+          <SegmentedButtons
+            :model-value="settings.values.theme"
+            :options="themeOptions"
+            :label="t('settings.theme')"
+            class="w-full medium:w-auto [&_button]:min-h-10"
+            @update:model-value="(v: Theme) => update('theme', v)"
+          />
         </div>
         <div :class="row">
           <Field :label="t('settings.language')" for="set-locale">
@@ -138,12 +133,12 @@ const row = 'flex flex-col gap-3 border-b px-4 py-4 last:border-b-0'
             <li
               v-for="r in settings.values.customResolvers"
               :key="r"
-              class="flex items-center gap-1 rounded-md border bg-muted/50 pl-3 font-mono text-sm"
+              class="flex h-8 items-center gap-1 rounded-full border border-outline bg-surface pl-3.5 font-mono text-sm"
             >
               {{ r }}
               <button
                 type="button"
-                class="tap inline-flex items-center justify-center text-muted-foreground hover:text-destructive md:min-h-8 md:min-w-8"
+                class="state-layer tap -my-2 inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-on-surface medium:min-h-8 medium:min-w-8"
                 :aria-label="`${t('common.delete')} ${r}`"
                 @click="settings.removeCustomResolver(r)"
               >
@@ -151,7 +146,7 @@ const row = 'flex flex-col gap-3 border-b px-4 py-4 last:border-b-0'
               </button>
             </li>
           </ul>
-          <p v-else class="text-sm text-muted-foreground">{{ t('settings.noCustomResolvers') }}</p>
+          <p v-else class="text-sm text-on-surface-variant">{{ t('settings.noCustomResolvers') }}</p>
           <form class="flex items-start gap-2" @submit.prevent="addResolver">
             <Field :label="t('dns.customResolver')" for="set-newres" class="flex-1" :error="resolverError">
               <Input
@@ -163,7 +158,7 @@ const row = 'flex flex-col gap-3 border-b px-4 py-4 last:border-b-0'
                 autocapitalize="off"
               />
             </Field>
-            <Button type="submit" variant="outline" class="mt-[1.375rem]" :disabled="!newResolver.trim()">
+            <Button type="submit" variant="outline" class="mt-[1.8125rem]" :disabled="!newResolver.trim()">
               <Plus />
               {{ t('common.add') }}
             </Button>
@@ -196,7 +191,7 @@ const row = 'flex flex-col gap-3 border-b px-4 py-4 last:border-b-0'
               />
             </Field>
           </div>
-          <p class="text-xs text-muted-foreground">{{ t('settings.concurrencyHint') }}</p>
+          <p class="text-xs text-on-surface-variant">{{ t('settings.concurrencyHint') }}</p>
         </div>
         <div :class="row">
           <div class="flex items-center justify-between gap-4">
@@ -207,7 +202,7 @@ const row = 'flex flex-col gap-3 border-b px-4 py-4 last:border-b-0'
               @update:model-value="(v: boolean) => update('ipFlags', v)"
             />
           </div>
-          <p class="text-xs text-muted-foreground">{{ t('settings.ipFlagsHint') }}</p>
+          <p class="text-xs text-on-surface-variant">{{ t('settings.ipFlagsHint') }}</p>
         </div>
       </div>
     </section>
@@ -242,7 +237,7 @@ const row = 'flex flex-col gap-3 border-b px-4 py-4 last:border-b-0'
               />
             </Field>
           </div>
-          <p class="text-xs text-muted-foreground">{{ t('settings.retentionHint') }}</p>
+          <p class="text-xs text-on-surface-variant">{{ t('settings.retentionHint') }}</p>
         </div>
       </div>
     </section>
@@ -250,13 +245,14 @@ const row = 'flex flex-col gap-3 border-b px-4 py-4 last:border-b-0'
     <section>
       <h2 :class="heading">{{ t('settings.data') }}</h2>
       <div :class="section">
-        <RouterLink to="/servers" class="flex min-h-14 items-center gap-3 px-4 py-3 hover:bg-muted/50">
-          <span class="flex-1">
-            <span class="block text-sm font-medium">{{ t('settings.openServers') }}</span>
-            <span class="block text-xs text-muted-foreground">{{ t('settings.dataHint') }}</span>
-          </span>
-          <ChevronRight class="size-4 text-muted-foreground/60" />
-        </RouterLink>
+        <ListItem
+          to="/servers"
+          :icon="ServerIcon"
+          :headline="t('settings.openServers')"
+          :supporting="t('settings.dataHint')"
+          chevron
+          class="medium:px-6 [&_.truncate]:whitespace-normal"
+        />
       </div>
     </section>
 
@@ -265,27 +261,24 @@ const row = 'flex flex-col gap-3 border-b px-4 py-4 last:border-b-0'
       <div :class="section">
         <div :class="row">
           <div class="flex items-center gap-3">
-            <img src="/favicon.svg" alt="" class="size-10 rounded-lg" />
+            <AppMark :size="44" />
             <div>
-              <p class="font-semibold">{{ t('app.name') }}</p>
-              <p class="font-mono text-xs text-muted-foreground">
+              <p class="font-medium">{{ t('app.name') }}</p>
+              <p class="font-mono text-xs text-on-surface-variant">
                 {{ t('settings.version', { v: version }) }}<template v-if="os"> - {{ os }}</template>
               </p>
             </div>
           </div>
-          <p class="text-sm text-muted-foreground">{{ t('settings.aboutBody') }}</p>
+          <p class="text-sm text-on-surface-variant">{{ t('settings.aboutBody') }}</p>
         </div>
         <div :class="row">
           <span class="flex items-center gap-2 text-sm font-medium">
-            <ShieldCheck class="size-4 text-primary" />
+            <ShieldCheck class="size-[18px]" :stroke-width="1.7" />
             {{ t('settings.privacy') }}
           </span>
-          <p class="text-sm leading-relaxed text-muted-foreground">{{ t('settings.privacyBody') }}</p>
+          <p class="text-sm leading-relaxed text-on-surface-variant">{{ t('settings.privacyBody') }}</p>
         </div>
-        <button type="button" class="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/50" @click="ui.termsOpen = true">
-          <span class="flex-1 text-sm font-medium">{{ t('settings.terms') }}</span>
-          <ChevronRight class="size-4 text-muted-foreground/60" />
-        </button>
+        <ListItem as="button" :icon="FileText" :headline="t('settings.terms')" chevron class="medium:px-6" @click="ui.termsOpen = true" />
       </div>
     </section>
   </div>

@@ -40,7 +40,7 @@ const asBadge = isWindows()
   >
     <span
       v-if="asBadge"
-      class="rounded-[3px] border border-border bg-muted px-1 py-px font-mono text-[0.625rem] leading-none font-medium text-muted-foreground"
+      class="rounded-xs bg-secondary px-1 py-0.5 font-mono text-[0.6875rem] leading-none font-medium text-on-surface-variant"
     >
       {{ cc }}
     </span>

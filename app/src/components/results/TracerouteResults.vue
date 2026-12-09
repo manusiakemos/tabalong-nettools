@@ -41,24 +41,24 @@ const silent = (h: TracerouteItem) => !h.ip && h.rttsMs.every((r) => r === null)
           </tr>
         </thead>
         <tbody>
-          <tr v-for="h in hops" :key="h.ttl" :class="[tbl.row, h.reached ? 'bg-primary/5' : '']">
-            <td :class="tbl.td" class="text-muted-foreground">{{ h.ttl }}</td>
+          <tr v-for="h in hops" :key="h.ttl" :class="[tbl.row, h.reached ? 'bg-surface-container' : '']">
+            <td :class="tbl.td" class="text-on-surface-variant">{{ h.ttl }}</td>
             <td :class="tbl.td">
               <template v-if="silent(h)">
-                <span class="text-muted-foreground">*</span>
-                <span class="ml-2 font-sans text-xs text-muted-foreground">{{ t('traceroute.noReply') }}</span>
+                <span class="text-on-surface-variant">*</span>
+                <span class="ml-2 font-sans text-xs text-on-surface-variant">{{ t('traceroute.noReply') }}</span>
               </template>
               <template v-else>
                 <div class="break-all">
                   {{ h.hostname || h.ip || '*' }}<IpFlag v-if="!h.hostname || h.hostname === h.ip" :ip="h.ip" />
                 </div>
-                <div v-if="h.hostname && h.ip && h.hostname !== h.ip" class="text-xs break-all text-muted-foreground">
+                <div v-if="h.hostname && h.ip && h.hostname !== h.ip" class="text-xs break-all text-on-surface-variant">
                   {{ h.ip }}<IpFlag :ip="h.ip" />
                 </div>
               </template>
             </td>
             <td :class="tbl.td" class="text-right whitespace-nowrap">
-              <span v-for="(r, idx) in h.rttsMs" :key="idx" class="ml-3 first:ml-0" :class="r === null ? 'text-muted-foreground' : ''">
+              <span v-for="(r, idx) in h.rttsMs" :key="idx" class="ml-3 first:ml-0" :class="r === null ? 'text-on-surface-variant' : ''">
                 {{ r === null ? '*' : fmtMs(r) }}
               </span>
             </td>

@@ -48,37 +48,43 @@ const report = () =>
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:p-6">
-    <form class="flex flex-col gap-3 rounded-lg border bg-card p-3 md:p-4" novalidate @submit.prevent="submit">
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
-        <div class="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-end">
+  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 medium:gap-5 medium:p-6">
+    <!-- Query card -->
+    <form class="flex flex-col gap-4 rounded-lg bg-surface-container p-4 medium:p-6" novalidate @submit.prevent="submit">
+      <div class="flex flex-col gap-4 medium:flex-row medium:items-end">
+        <div class="flex min-w-0 flex-1 flex-col gap-4 medium:flex-row medium:items-end">
           <slot name="target" />
         </div>
         <Button
           type="submit"
-          class="sm:w-32"
-          :variant="task.running ? 'destructive' : 'default'"
+          class="medium:min-w-32"
           :disabled="task.stopping || (!task.running && !canStart)"
         >
           <LoaderCircle v-if="task.stopping" class="animate-spin" />
-          <Square v-else-if="task.running" class="fill-current" />
-          <Play v-else class="fill-current" />
+          <Square v-else-if="task.running" class="size-3.5 fill-current" />
+          <Play v-else class="size-3.5 fill-current" />
           {{ task.stopping ? t('common.stopping') : task.running ? t('common.stop') : (startLabel ?? t('common.start')) }}
         </Button>
       </div>
 
+      <!-- Always-visible small option sets (filter chips, segmented buttons) -->
+      <slot name="options" />
+
       <Collapsible v-if="!hideAdvanced && $slots.advanced" v-model:open="advancedOpen">
         <CollapsibleTrigger
           type="button"
-          class="tap -mx-1 flex items-center gap-1.5 rounded-md px-1 text-sm text-muted-foreground hover:text-foreground md:min-h-8"
+          class="state-layer -ml-3 inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-sm text-on-surface-variant hover:text-on-surface medium:min-h-9"
         >
-          <ChevronDown class="size-4 transition-transform" :class="advancedOpen ? 'rotate-0' : '-rotate-90'" />
+          <ChevronDown
+            class="size-4 transition-transform duration-300 ease-out-quint"
+            :class="advancedOpen ? 'rotate-0' : '-rotate-90'"
+          />
           {{ t('common.advanced') }}
         </CollapsibleTrigger>
-        <CollapsibleContent class="overflow-hidden">
+        <CollapsibleContent class="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
           <fieldset
             :disabled="task.running"
-            class="grid grid-cols-2 gap-3 border-t pt-3 sm:grid-cols-3 lg:grid-cols-4 disabled:opacity-70"
+            class="grid grid-cols-1 gap-4 border-t border-outline-variant pt-4 min-[420px]:grid-cols-2 medium:grid-cols-3 lg:grid-cols-4 disabled:opacity-60"
           >
             <slot name="advanced" />
           </fieldset>
@@ -88,14 +94,18 @@ const report = () =>
 
     <slot name="notice" />
 
-    <div v-if="task.progress && (task.running || task.status)" class="flex flex-col gap-1.5" aria-live="polite">
-      <Progress :model-value="pct" />
-      <div class="flex justify-between font-mono text-xs text-muted-foreground tabular">
-        <span>{{ t('task.progress', { done: task.progress.done, total: task.progress.total }) }}</span>
-        <span v-if="task.running && task.progress.etaMs !== null">
+    <div
+      v-if="task.progress && (task.running || task.status)"
+      class="flex flex-col gap-2 rounded-lg bg-surface-container px-6 py-4"
+      aria-live="polite"
+    >
+      <div class="flex items-baseline justify-between gap-3 text-xs text-on-surface-variant">
+        <span class="font-mono tabular">{{ t('task.progress', { done: task.progress.done, total: task.progress.total }) }}</span>
+        <span v-if="task.running && task.progress.etaMs !== null" class="tabular">
           {{ t('task.eta', { eta: fmtDuration(task.progress.etaMs) }) }}
         </span>
       </div>
+      <Progress :model-value="pct" />
     </div>
 
     <TaskNotice :status="task.status" :error="task.error" :logs="task.logs" />
@@ -104,7 +114,6 @@ const report = () =>
 
     <ResultActions
       v-if="hasOutput || task.status"
-      class="pt-1"
       :report="report"
       :file-base="task.kind"
       :disabled="task.running || !hasOutput"

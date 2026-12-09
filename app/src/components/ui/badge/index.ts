@@ -2,21 +2,35 @@ import { cva, type VariantProps } from 'class-variance-authority'
 
 export { default as Badge } from './Badge.vue'
 
+/**
+ * Status tags stay monochrome: a neutral 9px-radius tag (Antigravity `.tag`
+ * shape) with a small coloured dot as the only accent. `default` is the dark
+ * pill (`.badge-new`) for emphasis such as "This device".
+ */
 export const badgeVariants = cva(
-  'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-medium whitespace-nowrap',
+  'inline-flex h-6 items-center gap-1.5 whitespace-nowrap px-2 text-xs font-medium',
   {
     variants: {
       variant: {
-        default: 'border-transparent bg-primary text-primary-foreground',
-        secondary: 'border-transparent bg-secondary text-secondary-foreground',
-        outline: 'text-foreground',
-        success: 'border-success/30 bg-success/10 text-success',
-        warning: 'border-warning/30 bg-warning/10 text-warning',
-        destructive: 'border-destructive/30 bg-destructive/10 text-destructive',
-        muted: 'border-transparent bg-muted text-muted-foreground',
+        default: 'rounded-full bg-primary text-on-primary',
+        secondary: 'rounded-[9px] bg-secondary text-on-surface',
+        outline: 'rounded-[9px] border border-outline text-on-surface',
+        success: 'rounded-[9px] bg-secondary text-on-surface',
+        warning: 'rounded-[9px] bg-secondary text-on-surface',
+        destructive: 'rounded-[9px] bg-secondary text-on-surface',
+        info: 'rounded-[9px] bg-secondary text-on-surface',
+        muted: 'rounded-[9px] bg-transparent text-on-surface-variant',
       },
     },
-    defaultVariants: { variant: 'default' },
+    defaultVariants: { variant: 'secondary' },
   },
 )
 export type BadgeVariants = VariantProps<typeof badgeVariants>
+
+export const DOT: Partial<Record<NonNullable<BadgeVariants['variant']>, string>> = {
+  success: 'bg-accent-green',
+  warning: 'bg-accent-yellow',
+  destructive: 'bg-accent-red',
+  info: 'bg-accent-blue',
+  muted: 'bg-on-surface-variant/50',
+}

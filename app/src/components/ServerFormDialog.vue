@@ -82,11 +82,11 @@ async function submit() {
         <DialogTitle>{{ server.id ? t('servers.editTitle') : t('servers.addTitle') }}</DialogTitle>
         <DialogDescription class="sr-only">{{ t('servers.emptyHint') }}</DialogDescription>
       </DialogHeader>
-      <form id="server-form" class="grid gap-4 sm:grid-cols-6" @submit.prevent="submit">
-        <Field :label="t('servers.name')" for="sv-name" class="sm:col-span-6">
+      <form id="server-form" class="grid gap-4 medium:grid-cols-6" @submit.prevent="submit">
+        <Field :label="t('servers.name')" for="sv-name" class="medium:col-span-6">
           <Input id="sv-name" v-model="form.name" :placeholder="t('servers.namePlaceholder')" autocomplete="off" />
         </Field>
-        <Field :label="t('servers.host')" for="sv-host" class="sm:col-span-4">
+        <Field :label="t('servers.host')" for="sv-host" class="medium:col-span-4">
           <Input
             id="sv-host"
             v-model="form.host"
@@ -98,22 +98,22 @@ async function submit() {
             inputmode="url"
           />
         </Field>
-        <Field :label="`${t('servers.port')} (${t('common.optional')})`" for="sv-port" class="sm:col-span-2">
+        <Field :label="`${t('servers.port')} (${t('common.optional')})`" for="sv-port" class="medium:col-span-2">
           <Input id="sv-port" v-model="form.port" class="font-mono" type="number" min="1" max="65535" inputmode="numeric" />
         </Field>
-        <Field :label="t('servers.group')" for="sv-group" class="sm:col-span-3">
+        <Field :label="t('servers.group')" for="sv-group" class="medium:col-span-3">
           <Input id="sv-group" v-model="form.group" list="sv-groups" :placeholder="t('servers.groupPlaceholder')" />
           <datalist id="sv-groups">
             <option v-for="g in servers.groups" :key="g" :value="g" />
           </datalist>
         </Field>
-        <Field :label="t('servers.tags')" for="sv-tags" :hint="t('servers.tagsHint')" class="sm:col-span-3">
+        <Field :label="t('servers.tags')" for="sv-tags" :hint="t('servers.tagsHint')" class="medium:col-span-3">
           <Input id="sv-tags" v-model="form.tags" autocapitalize="off" />
         </Field>
-        <Field :label="t('servers.notes')" for="sv-notes" class="sm:col-span-6">
+        <Field :label="t('servers.notes')" for="sv-notes" class="medium:col-span-6">
           <Textarea id="sv-notes" v-model="form.notes" rows="3" />
         </Field>
-        <p v-if="error" class="text-sm text-destructive sm:col-span-6">{{ error }}</p>
+        <p v-if="error" class="px-1 text-sm text-error medium:col-span-6">{{ error }}</p>
       </form>
       <DialogFooter>
         <Button variant="outline" @click="open = false">{{ t('common.cancel') }}</Button>
