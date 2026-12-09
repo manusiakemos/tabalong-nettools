@@ -2,6 +2,7 @@ import type id from './id'
 
 const en: typeof id = {
   app: {
+    screenLoadFailed: 'The screen failed to load. Close and reopen the app.',
     name: 'Tabalong NetTools',
     tagline: 'Network tools, stored on your device',
   },

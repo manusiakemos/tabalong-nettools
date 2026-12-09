@@ -80,8 +80,11 @@ export const useSettingsStore = defineStore('settings', () => {
 
   function applyTheme() {
     const dark = values.theme === 'dark' || (values.theme === 'system' && systemDark.value)
-    document.documentElement.classList.toggle('dark', dark)
-    document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+    const root = document.documentElement
+    // Antigravity tokens switch on data-theme; drop the legacy `dark` class.
+    root.dataset.theme = dark ? 'dark' : 'light'
+    root.classList.remove('dark')
+    root.style.colorScheme = dark ? 'dark' : 'light'
   }
 
   watch([() => values.theme, systemDark], applyTheme, { immediate: true })

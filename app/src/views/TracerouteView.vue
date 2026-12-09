@@ -76,7 +76,7 @@ onMounted(() => void net.load())
       </Field>
     </template>
     <template #notice>
-      <p v-if="limited" class="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">{{ t('traceroute.limited') }}</p>
+      <p v-if="limited" class="flex gap-3 rounded-lg bg-surface-container px-5 py-3 text-sm text-on-surface-variant">{{ t('traceroute.limited') }}</p>
     </template>
     <TracerouteResults :items="task.items" :summary="task.summary" />
   </ToolPage>

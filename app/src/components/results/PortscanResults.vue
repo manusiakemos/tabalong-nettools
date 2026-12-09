@@ -66,11 +66,11 @@ const variant = (s: PortState) => (s === 'open' ? 'success' : s === 'filtered' ?
   >
     <template #toolbar>
       <Switch id="ps-open-only" v-model="openOnly" />
-      <Label for="ps-open-only" class="text-xs text-muted-foreground">
+      <Label for="ps-open-only" class="text-xs text-on-surface-variant">
         {{ t('portscan.openOnly') }} ({{ openCount }})
       </Label>
     </template>
-    <p v-if="openOnlyStreamed && !openOnly" class="border-b px-4 py-2 text-xs text-muted-foreground">
+    <p v-if="openOnlyStreamed && !openOnly" class="border-b px-4 py-2 text-xs text-on-surface-variant">
       {{ t('portscan.openOnlyStreamed') }}
     </p>
     <EmptyState v-if="!rows.length && !running" :title="t('portscan.noOpen')" />
@@ -91,7 +91,7 @@ const variant = (s: PortState) => (s === 'open' ? 'success' : s === 'filtered' ?
             <td :class="tbl.td"><Badge :variant="variant(r.state)">{{ t(`portscan.state.${r.state}`) }}</Badge></td>
             <td :class="tbl.td">{{ r.service || '-' }}</td>
             <td :class="tbl.td" class="text-right">{{ fmtMs(r.rttMs) }}</td>
-            <td :class="tbl.td" class="max-w-0 truncate text-xs text-muted-foreground" :title="r.banner ?? ''">
+            <td :class="tbl.td" class="max-w-0 truncate text-xs text-on-surface-variant" :title="r.banner ?? ''">
               {{ r.banner || '' }}
             </td>
           </tr>
@@ -105,7 +105,7 @@ const variant = (s: PortState) => (s === 'open' ? 'success' : s === 'filtered' ?
           <span class="min-w-0 flex-1 truncate text-sm">{{ r.service || '-' }}</span>
           <Badge :variant="variant(r.state)">{{ t(`portscan.state.${r.state}`) }}</Badge>
         </div>
-        <p v-if="r.banner" class="line-clamp-2 font-mono text-xs break-all text-muted-foreground">{{ r.banner }}</p>
+        <p v-if="r.banner" class="line-clamp-2 font-mono text-xs break-all text-on-surface-variant">{{ r.banner }}</p>
       </li>
     </ul>
   </ResultPanel>

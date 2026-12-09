@@ -8,6 +8,7 @@ const model = defineModel<boolean>({ default: false })
 </script>
 
 <template>
+  <!-- MD3 switch geometry (52x32 track), Antigravity monochrome colours. -->
   <SwitchRoot
     :id="props.id"
     data-slot="switch"
@@ -15,15 +16,17 @@ const model = defineModel<boolean>({ default: false })
     :model-value="model"
     :class="
       cn(
-        'peer inline-flex h-6 w-10 shrink-0 items-center rounded-full border border-transparent transition-colors',
-        'data-[state=checked]:bg-primary data-[state=unchecked]:bg-input disabled:cursor-not-allowed disabled:opacity-50',
+        'peer group relative inline-flex h-8 w-[52px] shrink-0 items-center rounded-full border-2 transition-colors duration-150 ease-out-quad',
+        'data-[state=checked]:border-primary data-[state=checked]:bg-primary',
+        'data-[state=unchecked]:border-outline data-[state=unchecked]:bg-surface-container-highest',
+        'disabled:cursor-not-allowed disabled:opacity-40',
         props.class,
       )
     "
     @update:model-value="(v: boolean) => (model = v)"
   >
     <SwitchThumb
-      class="pointer-events-none block size-5 rounded-full bg-card shadow-sm ring-0 transition-transform data-[state=checked]:translate-x-[calc(100%-2px)] data-[state=unchecked]:translate-x-px"
+      class="pointer-events-none block rounded-full shadow-sm transition-all duration-300 ease-out-quint data-[state=checked]:size-6 data-[state=checked]:translate-x-[22px] data-[state=checked]:bg-on-primary data-[state=unchecked]:size-4 data-[state=unchecked]:translate-x-[6px] data-[state=unchecked]:bg-on-surface-variant group-active:size-7"
     />
   </SwitchRoot>
 </template>

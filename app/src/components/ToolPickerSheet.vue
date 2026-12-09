@@ -2,19 +2,19 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { useMediaQuery } from '@vueuse/core'
-import { ChevronRight, Pencil, Trash2 } from 'lucide-vue-next'
+import { Pencil, Trash2 } from 'lucide-vue-next'
 import { Sheet, SheetContent, DialogTitle, DialogDescription } from '@/components/ui/sheet'
-import { Separator } from '@/components/ui/separator'
+import ListItem from './ListItem.vue'
 import type { Server } from '@/lib/ipc'
 import { TOOLS } from '@/lib/tools'
+import { useWindowClass } from '@/composables/useWindowClass'
 
 const open = defineModel<boolean>('open', { default: false })
 const props = defineProps<{ server: Server | null }>()
 const emit = defineEmits<{ edit: [server: Server]; delete: [server: Server] }>()
 const { t } = useI18n()
 const router = useRouter()
-const wide = useMediaQuery('(min-width: 768px)')
+const { compact } = useWindowClass()
 
 const tools = computed(() => TOOLS.filter((x) => x.kind !== 'lanscan'))
 
@@ -28,46 +28,45 @@ function go(route: string, usesPort?: boolean) {
 </script>
 
 <template>
+  <!-- MD3: modal bottom sheet on compact, side sheet on medium+. -->
   <Sheet v-model:open="open">
-    <SheetContent :side="wide ? 'right' : 'bottom'">
-      <div v-if="server" class="flex flex-col gap-1">
-        <DialogTitle class="text-base font-semibold">{{ server.name }}</DialogTitle>
-        <DialogDescription class="font-mono text-sm break-all text-muted-foreground">
+    <SheetContent :side="compact ? 'bottom' : 'right'">
+      <div v-if="server" class="flex flex-col gap-1 px-2">
+        <DialogTitle class="text-lg">{{ server.name }}</DialogTitle>
+        <DialogDescription class="font-mono break-all">
           {{ server.host }}<template v-if="server.port">:{{ server.port }}</template>
         </DialogDescription>
       </div>
-      <p class="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{{ t('servers.runTool') }}</p>
-      <nav class="-mx-2 flex flex-col">
-        <button
-          v-for="tool in tools"
-          :key="tool.kind"
-          type="button"
-          class="tap flex items-center gap-3 rounded-md px-2 text-left text-sm hover:bg-muted"
-          @click="go(tool.route, tool.usesPort)"
-        >
-          <component :is="tool.icon" class="size-4 text-primary" />
-          <span class="flex-1">{{ t(`tools.${tool.kind}.name`) }}</span>
-          <ChevronRight class="size-4 text-muted-foreground" />
-        </button>
-      </nav>
-      <Separator />
-      <div v-if="server" class="-mx-2 flex flex-col">
-        <button
-          type="button"
-          class="tap flex items-center gap-3 rounded-md px-2 text-left text-sm hover:bg-muted"
+      <p class="section-label px-2 pt-2">{{ t('servers.runTool') }}</p>
+      <ul class="-mx-2 overflow-hidden rounded-lg">
+        <li v-for="tool in tools" :key="tool.kind">
+          <ListItem
+            as="button"
+            :icon="tool.icon"
+            :headline="t(`tools.${tool.kind}.name`)"
+            chevron
+            :dense="!compact"
+            @click="go(tool.route, tool.usesPort)"
+          />
+        </li>
+      </ul>
+      <div v-if="server" class="-mx-2 border-t border-outline-variant pt-2">
+        <ListItem
+          as="button"
+          :icon="Pencil"
+          tone="muted"
+          :headline="t('common.edit')"
+          :dense="!compact"
           @click="(open = false), emit('edit', server)"
-        >
-          <Pencil class="size-4 text-muted-foreground" />
-          {{ t('common.edit') }}
-        </button>
-        <button
-          type="button"
-          class="tap flex items-center gap-3 rounded-md px-2 text-left text-sm text-destructive hover:bg-destructive/5"
+        />
+        <ListItem
+          as="button"
+          :icon="Trash2"
+          tone="muted"
+          :headline="t('common.delete')"
+          :dense="!compact"
           @click="(open = false), emit('delete', server)"
-        >
-          <Trash2 class="size-4" />
-          {{ t('common.delete') }}
-        </button>
+        />
       </div>
     </SheetContent>
   </Sheet>

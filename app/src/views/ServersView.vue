@@ -122,11 +122,11 @@ const isLast = (s: Server, list: Server[]) => list[list.length - 1]?.id === s.id
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:p-6">
+  <div class="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 medium:gap-6 medium:p-6">
     <div class="flex flex-wrap items-center gap-2">
       <div class="relative min-w-0 flex-1 basis-56">
-        <Search class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input v-model="query" type="search" class="pl-9" :placeholder="t('servers.searchPlaceholder')" :aria-label="t('common.search')" />
+        <Search class="pointer-events-none absolute top-1/2 left-5 size-[18px] -translate-y-1/2 text-on-surface-variant" />
+        <Input v-model="query" type="search" class="pl-12" :placeholder="t('servers.searchPlaceholder')" :aria-label="t('common.search')" />
       </div>
       <Button @click="add">
         <Plus />
@@ -147,7 +147,8 @@ const isLast = (s: Server, list: Server[]) => list[list.length - 1]?.id === s.id
       </Button>
     </div>
 
-    <p v-if="servers.error" role="alert" class="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 font-mono text-xs">
+    <p v-if="servers.error" role="alert" class="flex gap-3 rounded-lg bg-surface-container px-6 py-4 font-mono text-xs">
+      <span class="mt-1 size-2 shrink-0 rounded-full bg-accent-red" aria-hidden="true" />
       {{ servers.error }}
     </p>
 
@@ -157,38 +158,43 @@ const isLast = (s: Server, list: Server[]) => list[list.length - 1]?.id === s.id
       :title="t('servers.empty')"
       :hint="t('servers.emptyHint')"
     >
-      <Button class="mt-2" variant="outline" @click="doImport">
+      <Button class="mt-3" variant="secondary" @click="doImport">
         <Upload />
         {{ t('servers.importFile') }}
       </Button>
     </EmptyState>
     <EmptyState v-else-if="servers.list.length && !filtered.length" :icon="Search" :title="t('servers.noMatch')" />
 
-    <section v-for="[group, list] in grouped" :key="group || '__none'">
-      <h2 class="mb-2 flex items-center gap-2 px-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+    <section v-for="[group, list] in grouped" :key="group || '__none'" class="flex flex-col gap-2">
+      <h2 class="section-label flex items-center gap-2 px-2">
         {{ group || t('servers.noGroup') }}
-        <span class="font-mono font-normal">{{ list.length }}</span>
+        <span class="inline-flex h-5 items-center rounded-full bg-secondary px-1.5 font-mono text-xs font-normal tabular">{{ list.length }}</span>
       </h2>
-      <ul class="overflow-hidden rounded-lg border bg-card">
-        <li v-for="s in list" :key="s.id" class="flex items-center border-b last:border-b-0">
+      <ul class="overflow-hidden rounded-lg bg-surface-container">
+        <li v-for="s in list" :key="s.id" class="flex items-center border-b border-outline-variant pr-1 last:border-b-0">
           <button
             type="button"
-            class="flex min-h-14 min-w-0 flex-1 flex-col items-start gap-0.5 px-4 py-2.5 text-left hover:bg-muted/50"
+            class="state-layer flex min-h-[72px] min-w-0 flex-1 items-center gap-4 py-2 pl-4 text-left"
             @click="open(s)"
           >
-            <span class="flex w-full items-center gap-2">
-              <span class="truncate font-medium">{{ s.name }}</span>
-              <Badge v-for="tag in s.tags" :key="tag" variant="outline" class="hidden sm:inline-flex">{{ tag }}</Badge>
+            <span class="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-surface ring-1 ring-outline-variant">
+              <ServerIcon class="size-[18px]" :stroke-width="1.7" />
             </span>
-            <span class="w-full truncate font-mono text-xs text-muted-foreground">
-              {{ s.host }}<template v-if="s.port">:{{ s.port }}</template>
+            <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span class="flex w-full items-center gap-2">
+                <span class="truncate text-base font-ui medium:text-sm">{{ s.name }}</span>
+                <Badge v-for="tag in s.tags" :key="tag" variant="outline" class="hidden medium:inline-flex">{{ tag }}</Badge>
+              </span>
+              <span class="w-full truncate font-mono text-sm text-on-surface-variant medium:text-xs">
+                {{ s.host }}<template v-if="s.port">:{{ s.port }}</template>
+              </span>
+              <span v-if="s.notes" class="line-clamp-1 w-full text-xs text-on-surface-variant">{{ s.notes }}</span>
             </span>
-            <span v-if="s.notes" class="line-clamp-1 w-full text-xs text-muted-foreground">{{ s.notes }}</span>
           </button>
-          <div v-if="!query" class="flex shrink-0 flex-col md:flex-row">
+          <div v-if="!query" class="flex shrink-0 flex-col medium:flex-row">
             <button
               type="button"
-              class="tap inline-flex items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-30 md:min-h-9 md:min-w-9"
+              class="state-layer tap inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-on-surface disabled:pointer-events-none disabled:opacity-30 medium:min-h-9 medium:min-w-9"
               :disabled="isFirst(s, list)"
               :aria-label="t('common.moveUp')"
               :title="t('common.moveUp')"
@@ -198,7 +204,7 @@ const isLast = (s: Server, list: Server[]) => list[list.length - 1]?.id === s.id
             </button>
             <button
               type="button"
-              class="tap inline-flex items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-30 md:min-h-9 md:min-w-9"
+              class="state-layer tap inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-on-surface disabled:pointer-events-none disabled:opacity-30 medium:min-h-9 medium:min-w-9"
               :disabled="isLast(s, list)"
               :aria-label="t('common.moveDown')"
               :title="t('common.moveDown')"
@@ -209,11 +215,11 @@ const isLast = (s: Server, list: Server[]) => list[list.length - 1]?.id === s.id
           </div>
           <button
             type="button"
-            class="tap mr-1 inline-flex items-center justify-center text-muted-foreground hover:text-foreground"
+            class="state-layer tap inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-on-surface"
             :aria-label="t('common.more')"
             @click="open(s)"
           >
-            <EllipsisVertical class="size-4" />
+            <EllipsisVertical class="size-[18px]" />
           </button>
         </li>
       </ul>

@@ -9,6 +9,6 @@ const props = defineProps<{ orientation?: 'horizontal' | 'vertical'; class?: HTM
   <div
     role="separator"
     :aria-orientation="orientation ?? 'horizontal'"
-    :class="cn('shrink-0 bg-border', orientation === 'vertical' ? 'h-full w-px' : 'h-px w-full', props.class)"
+    :class="cn('shrink-0 bg-outline-variant', orientation === 'vertical' ? 'h-full w-px' : 'h-px w-full', props.class)"
   />
 </template>

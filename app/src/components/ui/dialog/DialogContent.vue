@@ -17,16 +17,17 @@ function block(e: Event) {
 </script>
 
 <template>
+  <!-- MD3 basic dialog structure; Antigravity surface, 24px radius, ambient --shadow-lg, frosted --overlay scrim. -->
   <DialogPortal>
     <DialogOverlay
-      class="fixed inset-0 z-50 bg-black/50 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0"
+      class="fixed inset-0 z-50 bg-overlay backdrop-blur-[6px] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0"
     />
     <DialogContent
       data-slot="dialog-content"
       :class="
         cn(
-          'fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl border bg-popover p-5 text-popover-foreground shadow-xl',
-          'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
+          'fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-6 overflow-y-auto rounded-lg bg-surface p-6 text-on-surface shadow-lg',
+          'duration-300 ease-out-quint data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[.97] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[.97]',
           props.class,
         )
       "
@@ -36,10 +37,10 @@ function block(e: Event) {
       <slot />
       <DialogClose
         v-if="showClose"
-        class="tap absolute top-1 right-1 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+        class="state-layer tap absolute top-3 right-3 inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-on-surface"
         :aria-label="t('common.close')"
       >
-        <X class="size-4" />
+        <X class="size-[18px]" />
       </DialogClose>
     </DialogContent>
   </DialogPortal>

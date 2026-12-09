@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Input } from '@/components/ui/input'
-import { NativeSelect } from '@/components/ui/native-select'
+import { Chip } from '@/components/ui/chip'
 import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import Field from '@/components/Field.vue'
@@ -90,12 +90,38 @@ useToolQuery('portscan', {
           :disabled="task.running"
         />
       </Field>
-      <Field :label="t('portscan.preset')" for="ps-preset" class="sm:w-56">
-        <NativeSelect id="ps-preset" v-model="preset" :disabled="task.running">
-          <option v-for="p in PORT_PRESETS" :key="p" :value="p">{{ t(`portscan.presets.${p}`) }}</option>
-          <option value="custom">{{ t('portscan.presets.custom') }}</option>
-        </NativeSelect>
-      </Field>
+    </template>
+    <template #options>
+      <div class="flex flex-col gap-3">
+        <span id="ps-preset-label" class="text-sm font-medium">{{ t('portscan.preset') }}</span>
+        <div class="flex flex-wrap gap-2" role="radiogroup" aria-labelledby="ps-preset-label">
+          <Chip
+            v-for="p in [...PORT_PRESETS, 'custom']"
+            :key="p"
+            radio
+            :selected="preset === p"
+            :disabled="task.running"
+            @toggle="preset = p"
+          >
+            {{ t(`portscan.presets.${p}`) }}
+          </Chip>
+        </div>
+        <Field
+          v-if="preset === 'custom'"
+          :label="t('portscan.customPorts')"
+          for="ps-custom"
+          :error="custom && !customValid ? t('portscan.customRequired') : null"
+        >
+          <Input
+            id="ps-custom"
+            v-model="custom"
+            class="font-mono"
+            :placeholder="t('portscan.customPlaceholder')"
+            inputmode="numeric"
+            :disabled="task.running"
+          />
+        </Field>
+      </div>
     </template>
     <template #advanced>
       <Field :label="t('portscan.timeout')" for="ps-timeout">
@@ -113,27 +139,9 @@ useToolQuery('portscan', {
           @input="concurrencyTouched = true"
         />
       </Field>
-      <div class="flex items-center gap-3 self-end pb-2">
+      <div class="flex min-h-11 items-center gap-3 self-end">
         <Switch id="ps-banner" v-model="opts.grabBanner" />
         <Label for="ps-banner">{{ t('portscan.grabBanner') }}</Label>
-      </div>
-    </template>
-    <template #notice>
-      <div v-if="preset === 'custom'" class="rounded-lg border bg-card p-3">
-        <Field
-          :label="t('portscan.customPorts')"
-          for="ps-custom"
-          :error="custom && !customValid ? t('portscan.customRequired') : null"
-        >
-          <Input
-            id="ps-custom"
-            v-model="custom"
-            class="font-mono"
-            :placeholder="t('portscan.customPlaceholder')"
-            inputmode="numeric"
-            :disabled="task.running"
-          />
-        </Field>
       </div>
     </template>
     <PortscanResults :items="task.items" :summary="task.summary" :running="task.running" />

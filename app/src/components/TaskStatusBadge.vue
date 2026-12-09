@@ -5,7 +5,7 @@ import type { TaskStatus } from '@/lib/ipc'
 
 defineProps<{ status: TaskStatus }>()
 const { t } = useI18n()
-const variant = { running: 'default', ok: 'success', cancelled: 'muted', error: 'destructive' } as const
+const variant = { running: 'info', ok: 'success', cancelled: 'muted', error: 'destructive' } as const
 </script>
 
 <template>

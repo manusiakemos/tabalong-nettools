@@ -5,6 +5,7 @@ import { Bookmark } from 'lucide-vue-next'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { NativeSelect } from '@/components/ui/native-select'
+import { Chip } from '@/components/ui/chip'
 import Field from '@/components/Field.vue'
 import ToolPage from '@/components/ToolPage.vue'
 import DnsResults from '@/components/results/DnsResults.vue'
@@ -107,7 +108,7 @@ useToolQuery('dns', {
           :disabled="task.running"
         />
       </Field>
-      <Field :label="t('dns.resolver')" for="dns-resolver" class="sm:w-52">
+      <Field :label="t('dns.resolver')" for="dns-resolver" class="medium:w-56">
         <NativeSelect id="dns-resolver" v-model="resolverChoice" :disabled="task.running">
           <option value="system">{{ t('dns.resolverSystem') }}</option>
           <option value="cloudflare">{{ t('dns.resolverCloudflare') }}</option>
@@ -119,29 +120,17 @@ useToolQuery('dns', {
     </template>
     <template #advanced>
       <div class="col-span-full flex flex-col gap-2">
-        <span class="text-sm font-medium text-muted-foreground">{{ t('dns.recordTypes') }}</span>
-        <div class="flex flex-wrap gap-2" role="group" :aria-label="t('dns.recordTypes')">
-          <button
-            v-for="rt in DNS_RECORD_TYPES"
-            :key="rt"
-            type="button"
-            :aria-pressed="types.includes(rt)"
-            class="tap rounded-md border px-3 font-mono text-sm transition-colors md:min-h-8 md:min-w-12"
-            :class="
-              types.includes(rt)
-                ? 'border-primary bg-primary text-primary-foreground'
-                : 'border-input bg-card text-foreground hover:bg-muted'
-            "
-            @click="toggle(rt)"
-          >
+        <span class="text-sm font-medium">{{ t('dns.recordTypes') }}</span>
+        <div class="flex flex-wrap gap-x-2 gap-y-3" role="group" :aria-label="t('dns.recordTypes')">
+          <Chip v-for="rt in DNS_RECORD_TYPES" :key="rt" mono :selected="types.includes(rt)" @toggle="toggle(rt)">
             {{ rt }}
-          </button>
+          </Chip>
         </div>
-        <p v-if="!types.length" class="text-xs text-destructive">{{ t('dns.pickType') }}</p>
+        <p v-if="!types.length" class="px-1 text-xs text-error">{{ t('dns.pickType') }}</p>
       </div>
     </template>
     <template #notice>
-      <div v-if="resolverChoice === OTHER" class="flex flex-col gap-2 rounded-lg border bg-card p-3 sm:flex-row sm:items-end">
+      <div v-if="resolverChoice === OTHER" class="flex flex-col gap-3 rounded-lg bg-surface-container p-4 medium:flex-row medium:items-end medium:p-6">
         <Field
           :label="t('dns.customResolver')"
           for="dns-custom"

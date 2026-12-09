@@ -15,6 +15,7 @@
 		58EB98CE1B64779B87B8B595 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7BE15F7C334218FADF0DBEA9 /* Assets.xcassets */; };
 		783D551A5990D002A03E8454 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5B491DB34F674BAE5CD3337B /* CoreGraphics.framework */; };
 		890E9A1FEB3AAA43AC2BF6B1 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 28C5B147D67E4358E9B29647 /* WebKit.framework */; };
+		A28A0B79A645FB69288D5C09 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5E7BD44C6A1B5E108257A02D /* SystemConfiguration.framework */; };
 		A5E3BA372F70C2DD6FD6C583 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3FC108559ADF1992DD3C66C1 /* Security.framework */; };
 		A7FC904672AFC34C6A5BDBD8 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = D03EA1E860116AC1EA9FA4AD /* assets */; };
 		A8A90361578344105A34A4E7 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F8D53A42179250EED701CC3A /* QuartzCore.framework */; };
@@ -33,6 +34,7 @@
 		4249EF2ED285B107DC7E938D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		4C9B89F8A25F0D2F2ABD143C /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
 		5B491DB34F674BAE5CD3337B /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
+		5E7BD44C6A1B5E108257A02D /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
 		7BE15F7C334218FADF0DBEA9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		817259BFCB23214BC16DD21E /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
 		D03EA1E860116AC1EA9FA4AD /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
@@ -54,6 +56,7 @@
 				ED2DDAF6925BF0DC0D7E44A7 /* MetalKit.framework in Frameworks */,
 				A8A90361578344105A34A4E7 /* QuartzCore.framework in Frameworks */,
 				A5E3BA372F70C2DD6FD6C583 /* Security.framework in Frameworks */,
+				A28A0B79A645FB69288D5C09 /* SystemConfiguration.framework in Frameworks */,
 				16B74EB9BDBC57BCDEDAB033 /* UIKit.framework in Frameworks */,
 				890E9A1FEB3AAA43AC2BF6B1 /* WebKit.framework in Frameworks */,
 			);
@@ -128,6 +131,7 @@
 				1C3AC2BE455E0E40BD57777F /* MetalKit.framework */,
 				F8D53A42179250EED701CC3A /* QuartzCore.framework */,
 				3FC108559ADF1992DD3C66C1 /* Security.framework */,
+				5E7BD44C6A1B5E108257A02D /* SystemConfiguration.framework */,
 				E105084988BD72AB08642D50 /* UIKit.framework */,
 				28C5B147D67E4358E9B29647 /* WebKit.framework */,
 			);
@@ -150,6 +154,20 @@
 				FD981B4827C1EB3CB6FCFFF1 /* tabalong-nettools_iOS.entitlements */,
 			);
 			path = "tabalong-nettools_iOS";
+			sourceTree = "<group>";
+		};
+		"TEMP_79ED77DD-628B-4D67-A2FD-0C5E5D815B9F" /* arm64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = arm64;
+			sourceTree = "<group>";
+		};
+		"TEMP_FC5A3086-B9C5-478C-B6B9-431E014C299C" /* x86_64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = x86_64;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -299,7 +317,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -392,7 +410,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

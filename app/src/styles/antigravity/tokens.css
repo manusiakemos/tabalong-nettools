@@ -1,0 +1,165 @@
+/*
+ * Antigravity Design System: tokens.css (v1.0)
+ * Nilai diambil dari CSS antigravity.google, Desember 2026.
+ *
+ * Pemakaian:
+ *   <link rel="stylesheet" href="tokens.css">
+ *   Tema gelap: <html data-theme="dark">
+ *
+ * Font (muat terpisah):
+ *   https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400..700&display=swap
+ *   https://fonts.googleapis.com/css2?family=Google+Sans+Code:wght@400..600&display=swap
+ */
+
+:root {
+  /* Palet abu-abu (diambil dari antigravity.google) */
+  --grey-0: #ffffff;
+  --grey-10: #f8f9fc;
+  --grey-15: #f0f1f5;
+  --grey-20: #eff2f7;
+  --grey-50: #e6eaf0;
+  --grey-100: #e1e6ec;
+  --grey-200: #cdd4dc;
+  --grey-300: #b2bbc5;
+  --grey-400: #b7bfd9;
+  --grey-600: #aab1cc;
+  --grey-800: #45474d;
+  --grey-900: #2f3034;
+  --grey-1000: #212226;
+  --grey-1100: #18191d;
+  --grey-1200: #121317;
+  --grey-0-rgb: 255, 255, 255;
+  --grey-50-rgb: 230, 234, 240;
+  --grey-400-rgb: 183, 191, 217;
+  --grey-1000-rgb: 33, 34, 38;
+  --grey-1200-rgb: 18, 19, 23;
+
+  /* Aksen: dipakai hemat, hanya untuk momen merek */
+  --accent-blue: #3279f9;
+  --accent-green: #34a853;
+  --accent-yellow: #fbbc04;
+  --accent-red: #ea4335;
+  --link: #1a73e8;
+  --gradient-spectrum: linear-gradient(90deg, #3279f9 0%, #4fa3ff 22%, #34a853 46%, #fbbc04 70%, #ea4335 100%);
+  --gradient-glow: conic-gradient(from 200deg, #3279f9, #4fa3ff, #34a853, #fbbc04, #ea4335, #c58af9, #3279f9);
+
+  /* Tipografi */
+  --font-sans: "Google Sans Flex", "Google Sans", -apple-system, system-ui, sans-serif;
+  --font-mono: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --xs-size: 12.5px;  --xs-line-height: 15.5px;   --xs-letter-spacing: .11px;
+  --sm-size: 14.5px;  --sm-line-height: 21.02px;  --sm-letter-spacing: .16px;
+  --base-size: 17.5px; --base-line-height: 25.38px; --base-letter-spacing: .18px;
+  --md-size: 20px;    --md-line-height: 26px;     --md-letter-spacing: -.05px;
+  --lg-size: 22px;    --lg-line-height: 24.64px;  --lg-letter-spacing: -.08px;
+  --xl-size: 24px;    --xl-line-height: 25.92px;  --xl-letter-spacing: -.07px;
+  --2xl-size: 28px;   --2xl-line-height: 30.24px; --2xl-letter-spacing: -.1px;
+  --3xl-size: 32px;   --3xl-line-height: 33.92px; --3xl-letter-spacing: -.15px;
+  --4xl-size: 42px;   --4xl-line-height: 43.68px; --4xl-letter-spacing: -.73px;
+  --5xl-size: 54px;   --5xl-line-height: 56.16px; --5xl-letter-spacing: -.95px;
+  --6xl-size: 72px;   --6xl-line-height: 72px;    --6xl-letter-spacing: -1.44px;
+  --7xl-size: 98px;   --7xl-line-height: 82.04px;    --7xl-letter-spacing: -1.8px;
+  --8xl-size: 124px;  --8xl-line-height: 121.52px; --8xl-letter-spacing: -2.48px;
+  --9xl-size: 148px;  --9xl-line-height: 145.04px; --9xl-letter-spacing: -2.96px;
+  --landing-size: 107px; --landing-line-height: 107px; --landing-letter-spacing: -2.14px;
+  --weight-regular: 400;
+  --weight-ui: 450;
+  --weight-medium: 500;
+
+  /* Spasi */
+  --space-none: 0px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 36px;
+  --space-2xl: 48px;
+  --space-3xl: 60px;
+  --space-4xl: 80px;
+  --space-5xl: 88px;
+  --space-6xl: 120px;
+  --space-7xl: 180px;
+
+  /* Radius */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-xl: 36px;
+  --radius-2xl: 48px;
+  --radius-full: 9999px;
+
+  /* Elevasi */
+  --shadow-sm: 0 2px 8px 0 rgba(18, 19, 23, .04);
+  --shadow-md: 0 14px 36px -4px rgba(0, 0, 0, .14), 0 4px 12px -2px rgba(0, 0, 0, .06);
+  --shadow-lg: 0 16px 40px 0 rgba(0, 0, 0, .12), 0 3px 10px 0 rgba(0, 0, 0, .04);
+
+  /* Gerak */
+  --ease-out-expo: cubic-bezier(.19, 1, .22, 1);
+  --ease-out-quint: cubic-bezier(.23, 1, .32, 1);
+  --ease-out-quart: cubic-bezier(.165, .84, .44, 1);
+  --ease-out-cubic: cubic-bezier(.215, .61, .355, 1);
+  --ease-out-quad: cubic-bezier(.25, .46, .45, .94);
+  --ease-in-cubic: cubic-bezier(.55, .055, .675, .19);
+  --ease-in-expo: cubic-bezier(.95, .05, .795, .035);
+  --duration-fast: 150ms;
+  --duration-base: 300ms;
+  --duration-slow: 600ms;
+
+  /* Tata letak */
+  --nav-height: 52px;
+  --page-margin: 72px;
+  --grid-columns: 12;
+  --grid-gutter: 64px;
+  --icon-sm: 18px;
+  --icon-md: 24px;
+  --icon-lg: 36px;
+
+  /* Semantik: tema terang */
+  --surface: var(--grey-0);
+  --surface-container: var(--grey-10);
+  --surface-container-high: var(--grey-20);
+  --surface-container-higher: var(--grey-50);
+  --surface-container-highest: var(--grey-100);
+  --on-surface: var(--grey-1200);
+  --on-surface-variant: var(--grey-800);
+  --outline: rgba(var(--grey-1000-rgb), .12);
+  --outline-variant: rgba(var(--grey-1000-rgb), .06);
+  --inverse-surface: var(--grey-1200);
+  --inverse-on-surface: var(--grey-10);
+  --primary: var(--grey-1200);
+  --on-primary: var(--grey-0);
+  --primary-hover: var(--grey-900);
+  --secondary: rgba(var(--grey-400-rgb), .1);
+  --secondary-hover: var(--grey-15);
+  --state-hover: rgba(var(--grey-1000-rgb), .04);
+  --state-pressed: rgba(var(--grey-1000-rgb), .06);
+  --state-focus: rgba(var(--grey-1000-rgb), .12);
+  --disabled: var(--grey-100);
+  --on-disabled: #6a6a71;
+  --overlay: rgba(var(--grey-0-rgb), .72);
+}
+
+[data-theme="dark"] {
+  --surface: var(--grey-1200);
+  --surface-container: var(--grey-1100);
+  --surface-container-high: var(--grey-1000);
+  --surface-container-higher: var(--grey-900);
+  --surface-container-highest: #3a3b40;
+  --on-surface: var(--grey-10);
+  --on-surface-variant: var(--grey-300);
+  --outline: rgba(var(--grey-50-rgb), .12);
+  --outline-variant: rgba(var(--grey-50-rgb), .06);
+  --inverse-surface: var(--grey-0);
+  --inverse-on-surface: var(--grey-1200);
+  --primary: var(--grey-0);
+  --on-primary: var(--grey-1200);
+  --primary-hover: var(--grey-50);
+  --secondary: rgba(var(--grey-400-rgb), .2);
+  --secondary-hover: rgba(var(--grey-400-rgb), .28);
+  --state-hover: rgba(var(--grey-50-rgb), .06);
+  --state-pressed: rgba(var(--grey-50-rgb), .1);
+  --state-focus: rgba(var(--grey-50-rgb), .16);
+  --disabled: var(--grey-1000);
+  --on-disabled: #8b8c93;
+  --overlay: rgba(var(--grey-1200-rgb), .72);
+}

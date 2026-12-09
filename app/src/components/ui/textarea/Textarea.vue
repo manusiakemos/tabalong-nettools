@@ -12,8 +12,10 @@ const model = defineModel<string>()
     data-slot="textarea"
     :class="
       cn(
-        'flex min-h-20 w-full rounded-md border border-input bg-card px-3 py-2 text-base outline-none md:text-sm',
-        'placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25 focus-visible:outline-none',
+        'flex min-h-24 w-full rounded-md border border-outline bg-surface px-5 py-3 text-base text-on-surface medium:text-sm',
+        'transition-[border-color,box-shadow] duration-150 ease-out-quad outline-none',
+        'placeholder:text-on-surface-variant/80 hover:border-on-surface/25',
+        'focus-visible:border-on-surface focus-visible:shadow-[0_0_0_4px_var(--state-focus)] focus-visible:outline-none',
         props.class,
       )
     "

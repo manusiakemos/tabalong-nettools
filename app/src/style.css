@@ -2,106 +2,172 @@
 @import 'tw-animate-css';
 @import '@xterm/xterm/css/xterm.css';
 
-@custom-variant dark (&:is(.dark *));
+/* Fonts are bundled (offline app, CSP font-src 'self'). */
+@import '@fontsource-variable/google-sans-flex/index.css';
+@import '@fontsource/google-sans-code/400.css';
+@import '@fontsource/google-sans-code/500.css';
+
+/* Antigravity design tokens, copied verbatim. Light in :root, dark in [data-theme="dark"]. */
+@import './styles/antigravity/tokens.css';
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 /*
- * Neutral palette, one accent (deep teal). Results use monospace.
- * All sizes are rem-based so text follows the system font size.
+ * Tailwind mapping
+ * - Antigravity names (surface, on-surface, outline-variant...) are the
+ *   primary vocabulary.
+ * - The older shadcn-style names (card, muted, border...) are kept as aliases
+ *   onto the same Antigravity tokens so the reka-ui based components keep a
+ *   single source of colour.
+ */
+@theme inline {
+  --color-surface: var(--surface);
+  --color-surface-container: var(--surface-container);
+  --color-surface-container-high: var(--surface-container-high);
+  --color-surface-container-higher: var(--surface-container-higher);
+  --color-surface-container-highest: var(--surface-container-highest);
+  --color-on-surface: var(--on-surface);
+  --color-on-surface-variant: var(--on-surface-variant);
+  --color-outline: var(--outline);
+  --color-outline-variant: var(--outline-variant);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-secondary: var(--secondary);
+  --color-secondary-hover: var(--secondary-hover);
+  --color-state-hover: var(--state-hover);
+  --color-state-pressed: var(--state-pressed);
+  --color-state-focus: var(--state-focus);
+  --color-disabled: var(--disabled);
+  --color-on-disabled: var(--on-disabled);
+  --color-inverse-surface: var(--inverse-surface);
+  --color-inverse-on-surface: var(--inverse-on-surface);
+  --color-overlay: var(--overlay);
+  --color-link: var(--link);
+  --color-accent-blue: var(--accent-blue);
+  --color-accent-green: var(--accent-green);
+  --color-accent-yellow: var(--accent-yellow);
+  --color-accent-red: var(--accent-red);
+  --color-terminal: var(--grey-1200);
+  --color-terminal-fg: var(--grey-300);
+  --color-terminal-hl: var(--grey-10);
+
+  /* aliases */
+  --color-background: var(--surface);
+  --color-foreground: var(--on-surface);
+  --color-card: var(--surface-container);
+  --color-card-foreground: var(--on-surface);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--on-surface);
+  --color-primary-foreground: var(--on-primary);
+  --color-secondary-foreground: var(--on-surface);
+  --color-muted: var(--surface-container-high);
+  --color-muted-foreground: var(--on-surface-variant);
+  --color-accent: var(--surface-container-higher);
+  --color-accent-foreground: var(--on-surface);
+  --color-destructive: var(--accent-red);
+  --color-success: var(--accent-green);
+  --color-warning: var(--accent-yellow);
+  --color-border: var(--outline-variant);
+  --color-input: var(--outline);
+  --color-ring: var(--accent-blue);
+  --color-sidebar: var(--surface-container);
+}
+
+/*
+ * Same stack as tokens.css, with the family name registered by
+ * @fontsource-variable prepended. Unlayered, so it wins over Tailwind's
+ * default --font-sans / --font-mono theme variables.
  */
 :root {
-  --radius: 0.5rem;
-  --background: oklch(0.985 0.002 250);
-  --foreground: oklch(0.2 0.01 250);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.01 250);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.01 250);
-  --primary: oklch(0.52 0.1 190);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.955 0.004 250);
-  --secondary-foreground: oklch(0.25 0.01 250);
-  --muted: oklch(0.955 0.004 250);
-  --muted-foreground: oklch(0.48 0.012 250);
-  --accent: oklch(0.94 0.02 190);
-  --accent-foreground: oklch(0.3 0.06 190);
-  --destructive: oklch(0.55 0.2 27);
-  --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.55 0.13 150);
-  --warning: oklch(0.62 0.14 70);
-  --border: oklch(0.91 0.005 250);
-  --input: oklch(0.88 0.006 250);
-  --ring: oklch(0.52 0.1 190);
-  --sidebar: oklch(0.97 0.003 250);
+  --font-sans: 'Google Sans Flex Variable', 'Google Sans Flex', 'Google Sans', -apple-system, system-ui, sans-serif;
+  --font-mono: 'Google Sans Code', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Error text: `.help.err` in components.css (light), terminal `.r` red (dark). */
+  --error-text: #c5221f;
+  /* Terminal ANSI accents from components.css `.term-body` */
+  --term-blue: #8ab4f8;
+  --term-green: #81c995;
+  --term-red: #f28b82;
 }
-
-.dark {
-  --background: oklch(0.17 0.006 250);
-  --foreground: oklch(0.94 0.004 250);
-  --card: oklch(0.21 0.007 250);
-  --card-foreground: oklch(0.94 0.004 250);
-  --popover: oklch(0.22 0.007 250);
-  --popover-foreground: oklch(0.94 0.004 250);
-  --primary: oklch(0.72 0.11 190);
-  --primary-foreground: oklch(0.17 0.02 190);
-  --secondary: oklch(0.26 0.008 250);
-  --secondary-foreground: oklch(0.92 0.004 250);
-  --muted: oklch(0.25 0.007 250);
-  --muted-foreground: oklch(0.68 0.01 250);
-  --accent: oklch(0.3 0.04 190);
-  --accent-foreground: oklch(0.9 0.05 190);
-  --destructive: oklch(0.65 0.19 25);
-  --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.72 0.14 150);
-  --warning: oklch(0.78 0.13 75);
-  --border: oklch(0.3 0.008 250);
-  --input: oklch(0.34 0.009 250);
-  --ring: oklch(0.72 0.11 190);
-  --sidebar: oklch(0.15 0.006 250);
+[data-theme='dark'] {
+  --error-text: #f28b82;
 }
-
 @theme inline {
-  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Helvetica Neue', sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace;
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-success: var(--success);
-  --color-warning: var(--warning);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-sidebar: var(--sidebar);
+  --color-error: var(--error-text);
+}
+
+/*
+ * Static scales. Sizes are the Antigravity px values expressed in rem
+ * (value / 16), identical at the default text size but able to follow the
+ * system text size, which the PRD requires.
+ */
+@theme {
+  --breakpoint-medium: 600px; /* MD3 window size class: medium */
+  --breakpoint-expanded: 840px; /* MD3 window size class: expanded */
+
+  --font-weight-ui: 450;
+
+  --text-xs: 0.78125rem;
+  --text-xs--line-height: 0.96875rem;
+  --text-xs--letter-spacing: 0.11px;
+  --text-sm: 0.90625rem;
+  --text-sm--line-height: 1.31375rem;
+  --text-sm--letter-spacing: 0.16px;
+  --text-base: 1.09375rem;
+  --text-base--line-height: 1.58625rem;
+  --text-base--letter-spacing: 0.18px;
+  --text-md: 1.25rem;
+  --text-md--line-height: 1.625rem;
+  --text-md--letter-spacing: -0.05px;
+  --text-lg: 1.375rem;
+  --text-lg--line-height: 1.54rem;
+  --text-lg--letter-spacing: -0.08px;
+  --text-xl: 1.5rem;
+  --text-xl--line-height: 1.62rem;
+  --text-xl--letter-spacing: -0.07px;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 1.89rem;
+  --text-2xl--letter-spacing: -0.1px;
+  --text-3xl: 2rem;
+  --text-3xl--line-height: 2.12rem;
+  --text-3xl--letter-spacing: -0.15px;
+
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-xl: 36px;
+  --radius-2xl: 48px;
+
+  --shadow-sm: 0 2px 8px 0 rgba(18, 19, 23, 0.04);
+  --shadow-md: 0 14px 36px -4px rgba(0, 0, 0, 0.14), 0 4px 12px -2px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 16px 40px 0 rgba(0, 0, 0, 0.12), 0 3px 10px 0 rgba(0, 0, 0, 0.04);
+
+  --ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
+  --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --ease-out-cubic: cubic-bezier(0.215, 0.61, 0.355, 1);
+  --ease-out-quad: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+
+  /* Hover colour changes: 150 ms ease-out-quad */
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94);
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-outline-variant;
   }
   html {
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     font-family: var(--font-sans);
+    /* Edge to edge: the page colour also paints under the status bar and home indicator. */
+    background-color: var(--surface);
     height: 100%;
+    transition: background-color var(--duration-base) var(--ease-out-quart);
   }
-  /* iOS: follow Dynamic Type (system text size). Other platforms use the
-     webview's default font size which already follows system settings. */
+  /* iOS: follow Dynamic Type (system text size). */
   @supports (-webkit-touch-callout: none) {
     html {
       font: -apple-system-body;
@@ -109,26 +175,37 @@
     }
   }
   body {
-    @apply bg-background text-foreground antialiased;
-    height: 100%;
+    @apply bg-surface text-sm text-on-surface antialiased;
+    font-weight: var(--weight-regular);
+    min-height: 100%;
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
   #app {
     height: 100%;
   }
+  h1,
+  h2,
+  h3 {
+    font-weight: var(--weight-ui);
+  }
   button,
   [role='button'] {
     cursor: pointer;
   }
   :focus-visible {
-    @apply outline-2 outline-offset-2 outline-ring;
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--state-focus);
   }
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
     *::after {
       animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
     }
   }
@@ -146,6 +223,7 @@
 @utility pr-safe {
   padding-right: env(safe-area-inset-right);
 }
+/* Minimum touch target */
 @utility tap {
   min-height: 44px;
   min-width: 44px;
@@ -153,9 +231,46 @@
 @utility tabular {
   font-variant-numeric: tabular-nums;
 }
+/*
+ * MD3 state layer driven by Antigravity --state-* tokens.
+ * Put on any interactive element; it overlays hover / pressed / focus.
+ */
+@utility state-layer {
+  position: relative;
+  isolation: isolate;
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: transparent;
+    transition: background-color var(--duration-fast) var(--ease-out-quad);
+  }
+  &:hover::after {
+    background: var(--state-hover);
+  }
+  &:active::after {
+    background: var(--state-pressed);
+  }
+  &:focus-visible::after {
+    background: var(--state-focus);
+  }
+}
+/* Section label above grouped lists (MD3 list subheader) */
+@utility section-label {
+  @apply text-sm font-medium text-on-surface-variant;
+}
+/* Brand moments only: app mark, home header. */
+@utility spectrum-text {
+  background: var(--gradient-spectrum);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
 
 .xterm {
-  padding: 0.5rem;
+  padding: 12px 14px;
   height: 100%;
 }
 .xterm .xterm-viewport {

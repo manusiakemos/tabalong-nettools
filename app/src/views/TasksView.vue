@@ -40,29 +40,25 @@ async function clearAll() {
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:p-6">
+  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 medium:p-6">
     <div class="flex items-center gap-2">
-      <NativeSelect v-model="tasks.filter" class="max-w-56" :aria-label="t('tasks.filter')">
+      <NativeSelect v-model="tasks.filter" class="max-w-64" :aria-label="t('tasks.filter')">
         <option value="">{{ t('tasks.all') }}</option>
         <option v-for="k in TASK_KINDS" :key="k" :value="k">{{ t(`tools.${k}.name`) }}</option>
       </NativeSelect>
-      <Button
-        variant="ghost"
-        class="ml-auto text-destructive hover:bg-destructive/5 hover:text-destructive"
-        :disabled="!tasks.list.length"
-        @click="clearAll"
-      >
+      <Button variant="ghost" class="ml-auto" :disabled="!tasks.list.length" @click="clearAll">
         <Trash2 />
-        <span class="hidden sm:inline">{{ t('tasks.clearAll') }}</span>
+        <span class="hidden min-[420px]:inline">{{ t('tasks.clearAll') }}</span>
       </Button>
     </div>
 
-    <p v-if="tasks.error" role="alert" class="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm">
-      {{ t('tasks.loadFailed') }}: <span class="font-mono text-xs">{{ tasks.error }}</span>
+    <p v-if="tasks.error" role="alert" class="flex gap-3 rounded-lg bg-surface-container px-6 py-4 text-sm">
+      <span class="mt-1.5 size-2 shrink-0 rounded-full bg-accent-red" aria-hidden="true" />
+      <span>{{ t('tasks.loadFailed') }}: <span class="font-mono text-xs text-on-surface-variant">{{ tasks.error }}</span></span>
     </p>
 
-    <ul v-if="tasks.list.length" class="overflow-hidden rounded-lg border bg-card">
-      <li v-for="row in tasks.list" :key="row.id" class="border-b last:border-b-0">
+    <ul v-if="tasks.list.length" class="overflow-hidden rounded-lg bg-surface-container">
+      <li v-for="row in tasks.list" :key="row.id" class="border-b border-outline-variant last:border-b-0">
         <TaskRowItem :task="row" />
       </li>
     </ul>

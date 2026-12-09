@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Input } from '@/components/ui/input'
-import { NativeSelect } from '@/components/ui/native-select'
+import { SegmentedButtons, type SegmentOption } from '@/components/ui/segmented'
 import Field from '@/components/Field.vue'
 import ToolPage from '@/components/ToolPage.vue'
 import PingResults from '@/components/results/PingResults.vue'
@@ -20,6 +20,11 @@ const host = ref('')
 const port = ref<number | null>(null)
 const opts = reactive({ count: 4, intervalMs: 1000, size: 56, timeoutMs: 2000, mode: 'auto' as PingParams['mode'], tcpPort: 443 })
 
+const modeOptions = computed<SegmentOption<PingParams['mode']>[]>(() => [
+  { value: 'auto', label: t('ping.modeAuto') },
+  { value: 'icmp', label: t('ping.modeIcmp') },
+  { value: 'tcp', label: t('ping.modeTcp') },
+])
 const canStart = computed(() => host.value.trim().length > 0)
 const noIcmp = computed(() => net.info && !net.info.capabilities.icmp)
 
@@ -91,12 +96,8 @@ onMounted(() => void net.load())
       <Field :label="t('ping.timeout')" for="ping-timeout">
         <Input id="ping-timeout" v-model.number="opts.timeoutMs" type="number" min="100" step="100" inputmode="numeric" class="font-mono" />
       </Field>
-      <Field :label="t('ping.mode')" for="ping-mode">
-        <NativeSelect id="ping-mode" v-model="opts.mode">
-          <option value="auto">{{ t('ping.modeAuto') }}</option>
-          <option value="icmp">{{ t('ping.modeIcmp') }}</option>
-          <option value="tcp">{{ t('ping.modeTcp') }}</option>
-        </NativeSelect>
+      <Field :label="t('ping.mode')" class="col-span-full medium:col-span-2">
+        <SegmentedButtons v-model="opts.mode" :options="modeOptions" :label="t('ping.mode')" :disabled="task.running" class="w-full" />
       </Field>
       <Field :label="t('ping.tcpPort')" for="ping-tcpport">
         <Input
@@ -112,7 +113,7 @@ onMounted(() => void net.load())
       </Field>
     </template>
     <template #notice>
-      <p v-if="noIcmp" class="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">{{ t('ping.noIcmp') }}</p>
+      <p v-if="noIcmp" class="flex gap-3 rounded-lg bg-surface-container px-5 py-3 text-sm text-on-surface-variant">{{ t('ping.noIcmp') }}</p>
     </template>
     <PingResults :items="task.items" :summary="task.summary" :running="task.running" />
   </ToolPage>

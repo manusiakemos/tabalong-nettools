@@ -10,14 +10,15 @@ const props = withDefaults(defineProps<{ modelValue?: number | null; max?: numbe
 </script>
 
 <template>
+  <!-- MD3 linear progress indicator, 4px, monochrome. -->
   <ProgressRoot
     data-slot="progress"
     :model-value="props.modelValue"
     :max="props.max"
-    :class="cn('relative h-1.5 w-full overflow-hidden rounded-full bg-muted', props.class)"
+    :class="cn('relative h-1 w-full overflow-hidden rounded-full bg-surface-container-highest', props.class)"
   >
     <ProgressIndicator
-      class="h-full w-full flex-1 bg-primary transition-transform duration-300"
+      class="h-full w-full flex-1 rounded-full bg-primary transition-transform duration-300 ease-out-quint"
       :style="`transform: translateX(-${100 - ((props.modelValue ?? 0) / props.max) * 100}%);`"
     />
   </ProgressRoot>

@@ -2,14 +2,13 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { RotateCcw, Trash2 } from 'lucide-vue-next'
+import { ChevronDown, RotateCcw, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import EmptyState from '@/components/EmptyState.vue'
 import StatGrid from '@/components/StatGrid.vue'
 import TaskNotice from '@/components/TaskNotice.vue'
 import TaskStatusBadge from '@/components/TaskStatusBadge.vue'
 import ResultActions from '@/components/ResultActions.vue'
-import ResultPanel from '@/components/results/ResultPanel.vue'
 import PingResults from '@/components/results/PingResults.vue'
 import TracerouteResults from '@/components/results/TracerouteResults.vue'
 import DnsResults from '@/components/results/DnsResults.vue'
@@ -124,49 +123,54 @@ async function remove() {
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:p-6">
+  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 medium:gap-5 medium:p-6">
     <EmptyState v-if="!row && !loading" :title="t('tasks.notFound')" :hint="loadError ?? undefined" />
 
     <template v-if="row">
-      <section class="flex flex-col gap-3 rounded-lg border bg-card p-4">
-        <div class="flex items-start gap-3">
-          <span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <component :is="toolByKind(row.kind).icon" class="size-5" />
+      <section class="flex flex-col gap-5 rounded-lg bg-surface-container p-5 medium:p-6">
+        <div class="flex items-start gap-4">
+          <span class="inline-flex size-12 shrink-0 items-center justify-center rounded-full bg-surface shadow-sm ring-1 ring-outline-variant">
+            <component :is="toolByKind(row.kind).icon" class="size-5" :stroke-width="1.6" />
           </span>
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
-              <h2 class="font-semibold">{{ t(`tools.${row.kind}.name`) }}</h2>
+              <h2 class="text-xl">{{ t(`tools.${row.kind}.name`) }}</h2>
               <TaskStatusBadge :status="row.status" />
             </div>
-            <p class="font-mono text-sm break-all select-text">{{ row.target }}</p>
+            <p class="mt-1 font-mono text-sm break-all text-on-surface-variant select-text">{{ row.target }}</p>
           </div>
         </div>
-        <dl class="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-4">
+        <dl class="grid grid-cols-2 gap-x-6 gap-y-3 text-sm medium:grid-cols-4">
           <div>
-            <dt class="text-xs text-muted-foreground">{{ t('tasks.started') }}</dt>
-            <dd class="tabular">{{ fmtDateTime(row.startedAt) }}</dd>
+            <dt class="text-xs text-on-surface-variant">{{ t('tasks.started') }}</dt>
+            <dd class="mt-0.5 tabular">{{ fmtDateTime(row.startedAt) }}</dd>
           </div>
           <div>
-            <dt class="text-xs text-muted-foreground">{{ t('tasks.duration') }}</dt>
-            <dd class="font-mono tabular">{{ fmtDuration(row.durationMs) }}</dd>
+            <dt class="text-xs text-on-surface-variant">{{ t('tasks.duration') }}</dt>
+            <dd class="mt-0.5 font-mono tabular">{{ fmtDuration(row.durationMs) }}</dd>
           </div>
         </dl>
-        <details class="text-sm">
-          <summary class="tap flex cursor-pointer items-center text-muted-foreground md:min-h-8">{{ t('tasks.params') }}</summary>
-          <dl class="mt-1 grid gap-x-6 gap-y-1 font-mono text-xs sm:grid-cols-2">
-            <div v-for="[k, v] in paramsList" :key="k" class="flex gap-2">
-              <dt class="text-muted-foreground">{{ k }}</dt>
+        <details class="group text-sm">
+          <summary
+            class="state-layer -ml-3 inline-flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-full px-3 text-on-surface-variant hover:text-on-surface medium:min-h-9 [&::-webkit-details-marker]:hidden"
+          >
+            <ChevronDown class="size-4 -rotate-90 transition-transform duration-300 ease-out-quint group-open:rotate-0" />
+            {{ t('tasks.params') }}
+          </summary>
+          <dl class="mt-2 grid gap-x-6 gap-y-1.5 rounded-md bg-surface px-5 py-4 font-mono text-xs medium:grid-cols-2">
+            <div v-for="[k, v] in paramsList" :key="k" class="flex gap-3">
+              <dt class="text-on-surface-variant">{{ k }}</dt>
               <dd class="break-all">{{ v }}</dd>
             </div>
           </dl>
         </details>
-        <div class="flex flex-wrap gap-2 border-t pt-3">
+        <div class="flex flex-wrap items-center gap-2 border-t border-outline-variant pt-4">
           <Button size="sm" :disabled="row.status === 'running'" @click="rerun">
             <RotateCcw />
             {{ t('tasks.rerun') }}
           </Button>
           <ResultActions :report="report" :file-base="row.kind" show-share />
-          <Button size="sm" variant="ghost" class="ml-auto text-destructive hover:bg-destructive/5 hover:text-destructive" @click="remove">
+          <Button size="sm" variant="ghost" class="ml-auto" @click="remove">
             <Trash2 />
             {{ t('common.delete') }}
           </Button>
@@ -176,7 +180,7 @@ async function remove() {
       <p
         v-if="row.result?.truncated"
         role="note"
-        class="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground"
+        class="flex gap-3 rounded-md bg-surface-container px-5 py-3 text-sm text-on-surface-variant"
       >
         {{ t('tasks.truncated') }}
       </p>
@@ -196,9 +200,13 @@ async function remove() {
       <LanscanResults v-else-if="row.kind === 'lanscan'" :items="items" :summary="summary" />
       <template v-else-if="row.kind === 'telnet'">
         <StatGrid v-if="telnetStats.length" :stats="telnetStats" :title="t('task.summary')" />
-        <ResultPanel v-if="outputText" :title="t('tasks.output')">
-          <pre class="max-h-[60vh] overflow-auto bg-[#101315] px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[#d9dee2] select-text">{{ outputText }}</pre>
-        </ResultPanel>
+        <!-- Antigravity `.codebox`: always dark in both themes -->
+        <section v-if="outputText" class="overflow-hidden rounded-lg border border-[rgba(var(--grey-50-rgb),.08)] bg-terminal">
+          <div class="border-b border-[rgba(var(--grey-50-rgb),.08)] px-5 py-2.5 font-mono text-xs text-terminal-fg">
+            {{ t('tasks.output') }}
+          </div>
+          <pre class="max-h-[60vh] overflow-auto px-5 py-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-terminal-hl select-text">{{ outputText }}</pre>
+        </section>
       </template>
     </template>
   </div>

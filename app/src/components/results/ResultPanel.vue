@@ -6,17 +6,22 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <section class="overflow-hidden rounded-lg border bg-card">
-    <header class="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2">
-      <h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{{ title }}</h3>
-      <span v-if="count !== undefined" class="font-mono text-xs text-muted-foreground tabular">{{ count }}</span>
-      <div class="ml-auto flex items-center gap-2"><slot name="toolbar" /></div>
+  <!-- Result card: --surface-container, 24px radius, no border. -->
+  <section class="overflow-hidden rounded-lg bg-surface-container">
+    <header class="flex min-h-13 flex-wrap items-center gap-x-3 gap-y-1 px-6 py-2">
+      <h3 class="section-label">{{ title }}</h3>
+      <span
+        v-if="count !== undefined"
+        class="inline-flex h-6 items-center rounded-full bg-secondary px-2 font-mono text-xs text-on-surface-variant tabular"
+      >
+        {{ count }}
+      </span>
+      <div class="ml-auto flex items-center gap-3"><slot name="toolbar" /></div>
     </header>
-    <slot />
-    <p
-      v-if="shown !== undefined && count !== undefined && shown < count"
-      class="border-t px-4 py-2 text-xs text-muted-foreground"
-    >
+    <div class="mx-2 mb-2 overflow-hidden rounded-md bg-surface">
+      <slot />
+    </div>
+    <p v-if="shown !== undefined && count !== undefined && shown < count" class="px-6 pb-4 text-xs text-on-surface-variant">
       {{ t('common.showingOf', { shown, total: count }) }}
     </p>
   </section>

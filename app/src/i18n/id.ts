@@ -1,5 +1,6 @@
 export default {
   app: {
+    screenLoadFailed: 'Layar gagal dimuat. Tutup lalu buka lagi aplikasinya.',
     name: 'Tabalong NetTools',
     tagline: 'Alat jaringan, tersimpan di perangkat Anda',
   },

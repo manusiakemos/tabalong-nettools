@@ -65,15 +65,15 @@ function openSave() {
 
 <template>
   <div class="flex flex-wrap items-center gap-2">
-    <Button variant="outline" size="sm" :disabled="disabled" @click="copy">
+    <Button variant="secondary" size="sm" :disabled="disabled" @click="copy">
       <Copy />
       {{ t('common.copy') }}
     </Button>
-    <Button variant="outline" size="sm" :disabled="disabled" @click="exportOpen = true">
+    <Button variant="secondary" size="sm" :disabled="disabled" @click="exportOpen = true">
       <Download />
       {{ t('common.export') }}
     </Button>
-    <Button v-if="showShare" variant="outline" size="sm" :disabled="disabled" @click="share">
+    <Button v-if="showShare" variant="secondary" size="sm" :disabled="disabled" @click="share">
       <Share2 />
       {{ t('common.share') }}
     </Button>

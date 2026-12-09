@@ -7,5 +7,5 @@ const props = defineProps<{ class?: HTMLAttributes['class'] }>()
 </script>
 
 <template>
-  <DialogDescription :class="cn('text-sm text-muted-foreground', props.class)"><slot /></DialogDescription>
+  <DialogDescription :class="cn('text-sm text-on-surface-variant', props.class)"><slot /></DialogDescription>
 </template>
