@@ -2,6 +2,16 @@
 
 Alat diagnostik jaringan untuk iOS, Android, Windows, dan macOS: Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, My Server List, dan Recent Tasks. Lihat [PRD.md](PRD.md) untuk lingkup produk dan [docs/ipc.md](docs/ipc.md) untuk kontrak UI dan backend. Rilis: [desktop](docs/release.md), [Android dan iOS](docs/release-mobile.md), [bahan halaman toko](docs/store-listing.md).
 
+## Pasang
+
+macOS lewat Homebrew:
+
+```sh
+brew install --cask manusiakemos/tap/tabalong-nettools
+```
+
+Installer desktop lain ada di [Releases](https://github.com/manusiakemos/tabalong-nettools/releases).
+
 ## Struktur
 
 | Path | Isi |

@@ -26,6 +26,10 @@ on:
         type: choice
         options: [all, macos, windows]
         default: all
+      macos_unsigned:
+        description: Allow a macOS build without Developer ID signing and notarization (ad-hoc signed; users must allow it once in System Settings)
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -145,6 +149,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MACOS_UNSIGNED: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_unsigned }}
         run: |
           for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             val="${!v}"
@@ -163,8 +168,16 @@ jobs:
             [ -n "${!v}" ] || missing="$missing $v"
           done
           if [ -n "$missing" ]; then
-            echo "::error::Missing Apple secrets:$missing (see docs/release.md)"
-            exit 1
+            if [ "$MACOS_UNSIGNED" != "true" ]; then
+              echo "::error::Missing Apple secrets:$missing (see docs/release.md)"
+              exit 1
+            fi
+            # Ad-hoc signing seals the bundle, so Gatekeeper offers "Open Anyway"
+            # instead of reporting the downloaded app as damaged.
+            echo "::warning::macOS build is ad-hoc signed and not notarized (macos_unsigned)"
+            cfg="$RUNNER_TEMP/adhoc-sign.json"
+            echo '{"bundle":{"macOS":{"signingIdentity":"-"}}}' > "$cfg"
+            echo "SIGN_ARGS=--config $cfg" >> "$GITHUB_ENV"
           fi
 
       - uses: tauri-apps/tauri-action@v1
@@ -217,3 +230,33 @@ jobs:
           gh api repos/manusiakemos/tabalong-nettools-web/dispatches \
             -f event_type=nettools-release \
             -F "client_payload[ref]=$GITHUB_REF_NAME"
+
+      # Updates the cask in manusiakemos/homebrew-tap from
+      # packaging/homebrew/tabalong-nettools.rb. Skipped until HOMEBREW_TAP_PAT is
+      # set (see docs/release.md) or when no macOS build was published; never
+      # allowed to fail a release.
+      - uses: actions/checkout@v4
+        if: contains(needs.draft.outputs.updater_keys, 'darwin')
+        with:
+          sparse-checkout: packaging/homebrew
+      - name: Update the Homebrew cask
+        if: contains(needs.draft.outputs.updater_keys, 'darwin')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_PAT }}
+          ID: ${{ needs.draft.outputs.release_id }}
+          TAG: ${{ needs.draft.outputs.tag }}
+          UNSIGNED: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_unsigned }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_PAT is not set, so the Homebrew cask was not updated."
+            exit 0
+          fi
+          packaging/homebrew/render-cask.sh "$GITHUB_REPOSITORY" "$ID" "$TAG" "$UNSIGNED" > cask.rb
+          cat cask.rb
+          sha=$(GH_TOKEN="$TAP_TOKEN" gh api repos/manusiakemos/homebrew-tap/contents/Casks/tabalong-nettools.rb --jq .sha 2>/dev/null || true)
+          GH_TOKEN="$TAP_TOKEN" gh api -X PUT repos/manusiakemos/homebrew-tap/contents/Casks/tabalong-nettools.rb \
+            -f message="tabalong-nettools ${TAG#v}" \
+            -f content="$(base64 -w0 cask.rb)" \
+            ${sha:+-f sha="$sha"} --jq .commit.html_url

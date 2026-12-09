@@ -75,6 +75,47 @@ jalankan workflow manual dari `main`: tab Actions > *Release (desktop)* > *Run w
 dan hanya memeriksa platform yang dibangun di `latest.json`. Platform lain bisa menyusul di versi
 berikutnya; aplikasi di platform yang belum ada di `latest.json` tidak menerima pembaruan dari rilis itu.
 
+### macOS tanpa notarisasi (sementara)
+
+Selama sertifikat Developer ID belum ada, rilis macOS bisa dibuat dengan mencentang
+`macos_unsigned` saat *Run workflow*. Aplikasinya ditandatangani *ad-hoc*, sehingga macOS menolak
+membukanya pertama kali tetapi menawarkan **Open Anyway** di *System Settings > Privacy & Security*
+(tanpa tanda tangan sama sekali, macOS melaporkan aplikasi "rusak" tanpa pilihan itu). Pembaruan
+otomatis tetap aman karena paketnya diverifikasi dengan kunci updater. Tag biasa tidak pernah
+membangun macOS tanpa tanda tangan.
+
+## Homebrew
+
+Aplikasi macOS juga tersedia lewat tap sendiri:
+
+```sh
+brew install --cask manusiakemos/tap/tabalong-nettools
+```
+
+Cask-nya ada di repo `manusiakemos/homebrew-tap` (`Casks/tabalong-nettools.rb`) dan dibuat dari
+`packaging/homebrew/tabalong-nettools.rb.in` oleh `packaging/homebrew/render-cask.sh`, yang mengunduh
+kedua DMG rilis untuk menghitung `sha256`. Selama build belum dinotarisasi, cask menampilkan petunjuk
+*Open Anyway* setelah instalasi. Cask memakai `auto_updates true`, karena aplikasi memperbarui dirinya
+sendiri; `brew upgrade` tidak perlu.
+
+Job *Publish release* memperbarui cask otomatis setelah rilis yang berisi macOS, bila secret
+`HOMEBREW_TAP_PAT` ada: fine-grained token yang hanya boleh mengakses repo `homebrew-tap`, dengan izin
+**Contents: Read and write**.
+
+```sh
+gh secret set HOMEBREW_TAP_PAT -R manusiakemos/tabalong-nettools
+```
+
+Tanpa secret itu, perbarui manual:
+
+```sh
+packaging/homebrew/render-cask.sh manusiakemos/tabalong-nettools <release-id> v<versi> <true|false> \
+  > ../homebrew-tap/Casks/tabalong-nettools.rb
+```
+
+Repo resmi `homebrew/cask` hanya menerima aplikasi yang lolos Gatekeeper (ditandatangani dan
+dinotarisasi), jadi pengajuan ke sana menunggu sertifikat Developer ID.
+
 ## Situs web
 
 Situs web (repo `manusiakemos/tabalong-nettools-web`) membaca rilis `latest` saat dibangun, jadi
