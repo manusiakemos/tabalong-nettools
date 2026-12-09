@@ -1,6 +1,7 @@
 name: Release (desktop)
 
-# Builds the signed desktop installers for a `v*` tag and publishes them,
+# Builds the signed desktop installers for a `v*` tag (all platforms) or a manual run
+# (all, macOS only or Windows only) and publishes them,
 # together with the updater manifest `latest.json`, as a GitHub release of this
 # (public) repository. The in-app updater reads
 # https://github.com/manusiakemos/tabalong-nettools/releases/latest/download/latest.json
@@ -8,9 +9,10 @@ name: Release (desktop)
 # Required secrets (see docs/release.md):
 #   TAURI_SIGNING_PRIVATE_KEY           updater signing key (bun tauri signer generate)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-# Optional (unsigned installers are built when missing):
+# Required for macOS builds (they fail without them, so no unsigned Mac app is published):
 #   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
 #   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
+# Optional (an unsigned installer is built when missing):
 #   WINDOWS_CERTIFICATE (base64 .pfx), WINDOWS_CERTIFICATE_PASSWORD
 #   WEB_DEPLOY_PAT                    triggers a rebuild of the website after publishing
 
@@ -18,6 +20,12 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: Platforms to build and publish (tag pushes always build all)
+        type: choice
+        options: [all, macos, windows]
+        default: all
 
 concurrency:
   group: release-${{ github.ref }}
@@ -37,8 +45,24 @@ jobs:
     outputs:
       release_id: ${{ steps.create.outputs.release_id }}
       tag: ${{ steps.version.outputs.tag }}
+      matrix: ${{ steps.platforms.outputs.matrix }}
+      updater_keys: ${{ steps.platforms.outputs.updater_keys }}
     steps:
       - uses: actions/checkout@v4
+      - name: Select platforms
+        id: platforms
+        env:
+          CHOICE: ${{ github.event_name == 'workflow_dispatch' && inputs.platforms || 'all' }}
+        run: |
+          all='[
+            {"name":"macOS (Apple silicon)","os":"macos-latest","target":"aarch64-apple-darwin","updater_key":"darwin-aarch64","family":"macos"},
+            {"name":"macOS (Intel)","os":"macos-latest","target":"x86_64-apple-darwin","updater_key":"darwin-x86_64","family":"macos"},
+            {"name":"Windows","os":"windows-latest","target":"x86_64-pc-windows-msvc","updater_key":"windows-x86_64","family":"windows"}
+          ]'
+          picked=$(jq -c --arg c "$CHOICE" '[.[] | select($c == "all" or .family == $c)]' <<< "$all")
+          echo "matrix={\"include\":$picked}" >> "$GITHUB_OUTPUT"
+          echo "updater_keys=$(jq -c '[.[].updater_key]' <<< "$picked")" >> "$GITHUB_OUTPUT"
+          echo "Building: $(jq -r '[.[].name] | join(", ")' <<< "$picked")"
       - name: Read app version
         id: version
         run: |
@@ -77,17 +101,7 @@ jobs:
       # tauri-action merges each platform into latest.json on the release;
       # running the jobs one after another keeps that merge race-free.
       max-parallel: 1
-      matrix:
-        include:
-          - name: macOS (Apple silicon)
-            os: macos-latest
-            target: aarch64-apple-darwin
-          - name: macOS (Intel)
-            os: macos-latest
-            target: x86_64-apple-darwin
-          - name: Windows
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
+      matrix: ${{ fromJSON(needs.draft.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     env:
       WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
@@ -142,7 +156,16 @@ jobs:
               } >> "$GITHUB_ENV"
             fi
           done
-          [ -n "$APPLE_CERTIFICATE" ] || echo "::warning::No Apple certificate: the macOS app is not signed or notarized"
+          # Public macOS builds must be signed and notarized (Gatekeeper blocks
+          # unsigned downloads), so a missing secret stops the release.
+          missing=""
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing Apple secrets:$missing (see docs/release.md)"
+            exit 1
+          fi
 
       - uses: tauri-apps/tauri-action@v1
         env:
@@ -168,13 +191,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ID: ${{ needs.draft.outputs.release_id }}
+          KEYS: ${{ needs.draft.outputs.updater_keys }}
         run: |
           repo="$GITHUB_REPOSITORY"
           gh api "repos/$repo/releases/$ID" --jq '.assets[].name' | tee assets.txt
           grep -qx 'latest.json' assets.txt || { echo "::error::latest.json missing"; exit 1; }
           url=$(gh api "repos/$repo/releases/$ID" --jq '.assets[] | select(.name == "latest.json") | .url')
           gh api -H 'Accept: application/octet-stream' "$url" > latest.json
-          jq -e '.platforms["darwin-aarch64"].signature and .platforms["darwin-x86_64"].signature and .platforms["windows-x86_64"].signature' latest.json
+          # Every platform built in this run must be in latest.json with a signature.
+          jq -e --argjson keys "$KEYS" '. as $root | all($keys[]; ($root.platforms[.].signature // "") != "")' latest.json
           # Publishing makes it `releases/latest`, which is what installed apps poll.
           gh api "repos/$repo/releases/$ID" -X PATCH -F draft=false -f make_latest=true --jq .html_url
       # The website reads `releases/latest` when it is built, so it is rebuilt
