@@ -81,7 +81,8 @@ jobs:
           base64 -d <<< "$ANDROID_KEY_BASE64" > "$RUNNER_TEMP/upload-keystore.jks"
           {
             echo "keyAlias=$ANDROID_KEY_ALIAS"
-            echo "password=$ANDROID_KEY_PASSWORD"
+            # java.util.Properties treats a backslash as an escape character.
+            echo "password=${ANDROID_KEY_PASSWORD//\\/\\\\}"
             echo "storeFile=$RUNNER_TEMP/upload-keystore.jks"
           } > src-tauri/gen/android/keystore.properties
       - name: No upload key
@@ -197,7 +198,7 @@ jobs:
           path: dist/
           if-no-files-found: error
       - name: Upload to TestFlight
-        if: steps.ready.outputs.sign == 'true' && env.UPLOAD == 'true' && env.APPLE_API_KEY_P8 != ''
+        if: steps.ready.outputs.sign == 'true' && env.UPLOAD == 'true' && env.APPLE_API_KEY_P8 != '' && env.APPLE_API_KEY != '' && env.APPLE_API_ISSUER != ''
         env:
           IPA: ${{ steps.ipa.outputs.path }}
         run: |
@@ -205,3 +206,6 @@ jobs:
           printf '%s' "$APPLE_API_KEY_P8" > ~/private_keys/"AuthKey_${APPLE_API_KEY}.p8"
           xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
           rm -f ~/private_keys/"AuthKey_${APPLE_API_KEY}.p8"
+      - name: TestFlight upload skipped
+        if: steps.ready.outputs.sign == 'true' && env.UPLOAD == 'true' && (env.APPLE_API_KEY_P8 == '' || env.APPLE_API_KEY == '' || env.APPLE_API_ISSUER == '')
+        run: echo "::notice::TestFlight upload skipped (needs APPLE_API_KEY, APPLE_API_ISSUER and APPLE_API_KEY_P8)"

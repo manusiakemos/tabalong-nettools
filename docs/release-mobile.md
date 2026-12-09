@@ -45,11 +45,15 @@ build mobile ketahuan sebelum merge.
    ```
 
    Workflow memakai satu password untuk keystore dan kunci, sama seperti panduan Tauri; buat keduanya
-   sama saat menjalankan `keytool`.
+   sama saat menjalankan `keytool`, dan jangan awali password dengan spasi.
 4. **Unggahan pertama dilakukan manual.** Google Play API tidak bisa mengunggah ke aplikasi yang belum
    punya build. Jalankan workflow dengan tag atau manual, unduh AAB dari artifact, lalu di Play Console:
    *Create app* > paket `id.go.tabalongkab.nettools` > *Testing* > *Internal testing* > unggah AAB.
-5. **Unggahan otomatis (opsional).** Buat service account di Google Cloud, aktifkan *Google Play Android
+5. **Unggahan otomatis (opsional, setelah langkah 4).** Bila secret di bawah diisi sebelum ada build
+   pertama di Play Console, langkah unggah di setiap rilis akan gagal (paketnya tetap tersimpan sebagai
+   artifact).
+
+   Buat service account di Google Cloud, aktifkan *Google Play Android
    Developer API*, undang service account itu di Play Console (*Users and permissions*) dengan izin
    merilis ke jalur testing, lalu:
 
@@ -99,8 +103,9 @@ ditandatangani.
 6. **Multicast (opsional).** mDNS di LAN Scan butuh entitlement `com.apple.developer.networking.multicast`,
    yang harus diminta ke Apple. Tanpa itu LAN Scan tetap berjalan, hanya tanpa nama layanan mDNS.
 
-`ITSAppUsesNonExemptEncryption` diset `false` di `Info.plist`: aplikasi hanya memakai enkripsi standar
-sistem (HTTPS), jadi tidak perlu dokumen ekspor enkripsi.
+`ITSAppUsesNonExemptEncryption` diset `false` di `Info.plist`: aplikasi hanya memakai HTTPS/TLS standar
+(lewat WebView dan pustaka TLS bawaan), tanpa enkripsi buatan sendiri, sehingga termasuk pengecualian
+dan tidak perlu dokumen ekspor enkripsi.
 
 ## Setelah unggah
 
