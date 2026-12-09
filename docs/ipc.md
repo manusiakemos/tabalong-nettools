@@ -10,7 +10,7 @@ invoke('task_cancel', { taskId }) -> void
 invoke('task_input', { taskId, data: number[] }) -> void   // hanya Telnet: byte dari terminal
 ```
 
-`kind`: `ping | traceroute | dns | portscan | whois | telnet | lanscan`.
+`kind`: `ping | traceroute | dns | portscan | whois | telnet | lanscan | httpbench` (`httpbench` hanya desktop; di iOS/Android tugas langsung selesai dengan galat). Hanya satu `httpbench` boleh berjalan per aplikasi; `task_start` kedua ditolak. Di Recent Tasks, `params.url` dan `target` disimpan tanpa `user:password@`, dan header `Authorization`, `Proxy-Authorization`, `Cookie`, serta header yang namanya memuat token/secret/api-key/apikey/password dibuang.
 `target`: teks bebas untuk Recent Tasks (biasanya host).
 
 ### TaskEvent (`type` sebagai tag)
@@ -35,11 +35,12 @@ invoke('task_input', { taskId, data: number[] }) -> void   // hanya Telnet: byte
 | whois | `query` | `server, text` (satu per server yang ditanya) | `registrar?, created?, updated?, expires?, nameServers[], servers[]` |
 | telnet | `host, port, timeoutMs, cols, rows` | (tidak ada; pakai event `output`) | `bytesIn, bytesOut, durationMs` |
 | lanscan | `cidr? (kosong = otomatis), timeoutMs, concurrency, mdns` | `ip, hostname?, mac?, rttMs?, sources: string[], services: string[], isSelf` (upsert per `ip`: host yang sama bisa dikirim ulang saat nama, MAC, atau layanan mDNS diketahui) | `subnet, scanned, found, elapsedMs` |
+| httpbench | `url, method, headers (satu "Nama: nilai" per baris), body, connections (1-64), durationSec (1-30), timeoutMs, insecure` - di luar batas ditolak dengan galat `invalid parameters` | satu per detik (yang terakhir bisa lebih pendek): `t, rps, requests, errors, p50Ms?, p99Ms?`; juga event `progress` (`done`/`total` dalam ms) | `url, ip, connections, durationMs, requests, rps, bodyBytes, bytesPerSec, latency: { avgMs, stdevMs, maxMs, p50Ms, p75Ms, p90Ms, p99Ms } \| null, statusCodes: { code, count }[], non2xx, errors: { connect, timeout, read, total }` |
 
 ## Data lokal
 
 ```
-invoke('net_info') -> { interfaces: { name, ip, prefix, cidr }[], platform, capabilities: { icmp, arp, traceroute } }
+invoke('net_info') -> { interfaces: { name, ip, prefix, cidr }[], platform, capabilities: { icmp, arp, traceroute, httpbench } }
 invoke('servers_list') -> Server[]
 invoke('server_save', { server }) -> Server          // id kosong = baru
 invoke('server_delete', { id }) -> void
@@ -56,7 +57,7 @@ invoke('setting_set', { key, value }) -> void
 `Server`: `id, name, host, port?, group, tags: string[], notes, sortOrder`.
 `TaskRow`: `id, kind, target, params, status: running/ok/cancelled/error, startedAt (ms epoch), durationMs?, result?: { items: any[], summary, error, logs: string[], truncated: boolean, output? }`.
 
-Kunci pengaturan: `theme` (system/light/dark), `locale` (id/en), `dnsResolver`, `customResolvers` (JSON array), `portscanConcurrency`, `lanscanConcurrency`, `retentionDays`, `retentionMax`, `acceptedTerms` (`1`), `ipFlags` (`1`/`0`, bawaan aktif).
+Kunci pengaturan: `theme` (system/light/dark), `locale` (id/en), `dnsResolver`, `customResolvers` (JSON array), `portscanConcurrency`, `lanscanConcurrency`, `retentionDays`, `retentionMax`, `acceptedTerms` (`1`), `ipFlags` (`1`/`0`, bawaan aktif), `autoUpdate` (`1`/`0`, bawaan aktif; hanya desktop).
 
 ## Bendera negara IP
 

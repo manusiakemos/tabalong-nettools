@@ -4,8 +4,8 @@
  */
 import { Channel, invoke } from '@tauri-apps/api/core'
 
-export type TaskKind = 'ping' | 'traceroute' | 'dns' | 'portscan' | 'whois' | 'telnet' | 'lanscan'
-export const TASK_KINDS: TaskKind[] = ['ping', 'traceroute', 'dns', 'portscan', 'whois', 'telnet', 'lanscan']
+export type TaskKind = 'ping' | 'traceroute' | 'dns' | 'portscan' | 'whois' | 'telnet' | 'lanscan' | 'httpbench'
+export const TASK_KINDS: TaskKind[] = ['ping', 'traceroute', 'dns', 'portscan', 'whois', 'telnet', 'lanscan', 'httpbench']
 
 export type FinishStatus = 'ok' | 'cancelled' | 'error'
 export type TaskStatus = 'running' | FinishStatus
@@ -73,6 +73,24 @@ export interface LanscanParams {
   mdns: boolean
 }
 
+/** HTTP Benchmark limits, enforced again in Rust (netkit::httpbench). */
+export const HTTPBENCH_MAX_CONNECTIONS = 64
+export const HTTPBENCH_MAX_DURATION_SEC = 30
+export const HTTPBENCH_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
+
+export interface HttpbenchParams {
+  url: string
+  method: string
+  /** one `Name: value` per line */
+  headers: string
+  body: string
+  connections: number
+  durationSec: number
+  timeoutMs: number
+  /** skip TLS certificate checks */
+  insecure: boolean
+}
+
 export interface ParamsMap {
   ping: PingParams
   traceroute: TracerouteParams
@@ -81,6 +99,7 @@ export interface ParamsMap {
   whois: WhoisParams
   telnet: TelnetParams
   lanscan: LanscanParams
+  httpbench: HttpbenchParams
 }
 
 // ---------- Items ----------
@@ -137,6 +156,17 @@ export interface LanscanItem {
   isSelf: boolean
 }
 
+/** One-second window of an HTTP Benchmark run (the last one may be shorter). */
+export interface HttpbenchItem {
+  /** seconds since start, at the end of the window */
+  t: number
+  rps: number
+  requests: number
+  errors: number
+  p50Ms?: number | null
+  p99Ms?: number | null
+}
+
 /**
  * Port Scan: when more than 1024 ports are scanned, only open ports are streamed
  * as items; the summary still counts closed/filtered.
@@ -150,6 +180,7 @@ export interface ItemMap {
   whois: WhoisItem
   telnet: never
   lanscan: LanscanItem
+  httpbench: HttpbenchItem
 }
 
 // ---------- Summaries ----------
@@ -211,6 +242,31 @@ export interface LanscanSummary {
   elapsedMs: number
 }
 
+export interface HttpbenchSummary {
+  url: string
+  ip: string
+  connections: number
+  durationMs: number
+  requests: number
+  rps: number
+  /** response body bytes */
+  bodyBytes: number
+  bytesPerSec: number
+  latency: {
+    avgMs: number
+    stdevMs: number
+    maxMs: number
+    p50Ms: number
+    p75Ms: number
+    p90Ms: number
+    p99Ms: number
+  } | null
+  statusCodes: { code: number; count: number }[]
+  /** responses outside 2xx/3xx */
+  non2xx: number
+  errors: { connect: number; timeout: number; read: number; total: number }
+}
+
 export interface SummaryMap {
   ping: PingSummary
   traceroute: TracerouteSummary
@@ -219,6 +275,7 @@ export interface SummaryMap {
   whois: WhoisSummary
   telnet: TelnetSummary
   lanscan: LanscanSummary
+  httpbench: HttpbenchSummary
 }
 
 // ---------- Events ----------
@@ -331,7 +388,7 @@ export interface NetInterface {
 export interface NetInfo {
   interfaces: NetInterface[]
   platform: string
-  capabilities: { icmp: boolean; arp: boolean; traceroute: boolean }
+  capabilities: { icmp: boolean; arp: boolean; traceroute: boolean; httpbench: boolean }
 }
 
 export interface Server {

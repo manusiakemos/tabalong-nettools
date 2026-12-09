@@ -18,6 +18,7 @@ const MAX_ITEMS: usize = 10_000;
 const MAX_OUTPUT: usize = 1024 * 1024;
 
 struct Running {
+    kind: ToolKind,
     cancel: CancellationToken,
     input: Option<mpsc::Sender<Vec<u8>>>,
 }
@@ -44,6 +45,45 @@ struct Collector {
     logs: Vec<String>,
     output: Vec<u8>,
     truncated: bool,
+}
+
+/// Header names whose values must not be kept in Recent Tasks.
+fn is_secret_header(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    matches!(n.as_str(), "authorization" | "proxy-authorization" | "cookie")
+        || ["token", "secret", "api-key", "apikey", "password"]
+            .iter()
+            .any(|w| n.contains(w))
+}
+
+/// Drops `user:password@` from a URL.
+fn strip_userinfo(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").map_or(("", url), |(s, r)| (s, r));
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(authority_end);
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    if scheme.is_empty() {
+        format!("{authority}{tail}")
+    } else {
+        format!("{scheme}://{authority}{tail}")
+    }
+}
+
+/// HTTP Benchmark params as stored in history: secret headers and URL
+/// credentials are removed, so a rerun asks the user to add them again.
+fn redact_httpbench(params: &Value) -> Value {
+    let mut out = params.clone();
+    if let Some(h) = out.get("headers").and_then(Value::as_str) {
+        let kept: Vec<&str> = h
+            .lines()
+            .filter(|l| !l.split_once(':').is_some_and(|(name, _)| is_secret_header(name)))
+            .collect();
+        out["headers"] = Value::String(kept.join("\n"));
+    }
+    if let Some(u) = out.get("url").and_then(Value::as_str) {
+        out["url"] = Value::String(strip_userinfo(u));
+    }
+    out
 }
 
 impl Collector {
@@ -88,9 +128,25 @@ async fn task_start(
     params: Value,
     on_event: Channel<TaskEvent>,
 ) -> Result<String, String> {
+    // One benchmark at a time per app, so the per-run limits stay the real limits.
+    if kind == ToolKind::Httpbench && state.tasks().values().any(|t| t.kind == ToolKind::Httpbench) {
+        return Err("an HTTP Benchmark is already running".into());
+    }
     let id = uuid::Uuid::new_v4().to_string();
     let started_at = db::now_ms();
-    db::task_insert(&*state.db()?, &id, kind.as_str(), target.trim(), &params, started_at)?;
+    let (stored_target, stored_params) = if kind == ToolKind::Httpbench {
+        (strip_userinfo(target.trim()), redact_httpbench(&params))
+    } else {
+        (target.trim().to_string(), params.clone())
+    };
+    db::task_insert(
+        &*state.db()?,
+        &id,
+        kind.as_str(),
+        &stored_target,
+        &stored_params,
+        started_at,
+    )?;
 
     let cancel = CancellationToken::new();
     let (input_tx, input_rx) = if kind == ToolKind::Telnet {
@@ -102,6 +158,7 @@ async fn task_start(
     state.tasks().insert(
         id.clone(),
         Running {
+            kind,
             cancel: cancel.clone(),
             input: input_tx,
         },
@@ -288,6 +345,11 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
+            #[cfg(desktop)]
+            {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+                app.handle().plugin(tauri_plugin_process::init())?;
+            }
             netkit::util::raise_fd_limit();
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -320,4 +382,24 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tabalong NetTools");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn httpbench_history_drops_secrets() {
+        let params = json!({
+            "url": "https://admin:pw@example.com:8443/api?x=1",
+            "headers": "Authorization: Bearer abc\nContent-Type: application/json\nX-Api-Key: k\ncookie: s=1\nAccept: */*",
+            "connections": 8,
+        });
+        let r = redact_httpbench(&params);
+        assert_eq!(r["url"], "https://example.com:8443/api?x=1");
+        assert_eq!(r["headers"], "Content-Type: application/json\nAccept: */*");
+        assert_eq!(r["connections"], 8);
+        assert_eq!(strip_userinfo("example.com/a@b"), "example.com/a@b");
+        assert_eq!(strip_userinfo("u@example.com"), "example.com");
+    }
 }

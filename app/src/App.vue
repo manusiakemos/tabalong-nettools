@@ -6,6 +6,7 @@ import TopBar from '@/components/TopBar.vue'
 import TermsDialog from '@/components/TermsDialog.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import Toaster from '@/components/Toaster.vue'
+import UpdateDialog from '@/components/UpdateDialog.vue'
 import { useNetStore } from '@/stores/net'
 import { useWindowClass } from '@/composables/useWindowClass'
 
@@ -23,6 +24,7 @@ const keepAlive = [
   'WhoisView',
   'TelnetView',
   'LanscanView',
+  'HttpbenchView',
   'ServersView',
   'TasksView',
 ]
@@ -64,5 +66,6 @@ const keepAlive = [
     <TermsDialog />
     <ConfirmDialog />
     <Toaster />
+    <UpdateDialog />
   </div>
 </template>

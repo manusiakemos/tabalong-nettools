@@ -59,7 +59,7 @@ Versi 1 mencakup sembilan modul alat jaringan dan penyimpanan lokal.
 
 | Kategori | Isi |
 |---|---|
-| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, My Server List, Recent Tasks; bendera negara IP; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
+| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, HTTP Benchmark (khusus desktop), My Server List, Recent Tasks; bendera negara IP; pembaruan otomatis desktop; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
 | Ditunda (v1.x) | SSH, SNMP, enkripsi database lokal (SQLCipher) |
 | Di luar lingkup | Server Monitor dan notifikasi status server; login SSO, preset server Pemkab, dan sinkron daftar server; backend; Speed Test; pemindaian jaringan milik pihak lain tanpa izin; serangan atau pengujian penetrasi otomatis; packet capture; VPN |
 
@@ -78,6 +78,7 @@ Setiap modul berjalan sebagai tugas (task) yang bisa dibatalkan, hasilnya tampil
 | Whois | Data domain dan IP; otomatis memilih server whois yang sesuai; mengikuti rujukan registrar | Teks mentah dan ringkasan (registrar, tanggal kedaluwarsa, name server) |
 | Bendera negara IP | Bendera negara di samping alamat IP publik (Ping, Trace Route, DNS, Port Scan, Whois) lewat API geolokasi online api.country.is; bisa dimatikan di Pengaturan | IP privat, loopback, link-local, CGNAT, dan multicast tidak pernah dikirim; kegagalan API tidak mengganggu alat |
 | Telnet | Koneksi TCP interaktif ke host dan port (bawaan 23) dengan terminal bergaya xterm; negosiasi opsi Telnet dasar; juga berfungsi sebagai uji koneksi port mentah | Input dan output waktu nyata; salin dan tempel; peringatan bahwa Telnet tidak terenkripsi muncul sebelum terhubung; sesi bisa disimpan ke log |
+| HTTP Benchmark (khusus desktop) | Uji beban HTTP/HTTPS seperti wrk: sejumlah koneksi keep-alive mengirim permintaan terus-menerus selama durasi tertentu; metode, header, dan body bisa diatur; opsi abaikan sertifikat TLS | Batas keras di Rust: maksimal 64 koneksi dan 30 detik per uji; konfirmasi kepemilikan server setiap kali mulai; tampil permintaan/detik per detik, latensi rata-rata, simpangan baku, maks, p50/p75/p90/p99, jumlah per kode status, dan galat per jenis; tidak tampil dan tidak dikompilasi di iOS dan Android |
 | LAN Scan | Temukan perangkat aktif di subnet saat ini lewat ping sweep dan mDNS; tampilkan IP, nama host, dan MAC bila platform mengizinkan | Minta izin jaringan lokal di iOS; subnet terdeteksi otomatis |
 | My Server List | Simpan server (nama, host, port, grup, catatan, tag); impor dan ekspor CSV atau JSON; jalankan semua alat dari satu entri | Data tersimpan lokal; urutan dan grup bisa diubah |
 | Recent Tasks | Riwayat semua tugas dengan hasil lengkap; jalankan ulang, bagikan, hapus | Disimpan lokal; batas retensi bisa diatur |
@@ -176,9 +177,9 @@ Aplikasi dirilis publik di App Store dan Play Store lewat akun pengembang person
 
 - Repositori monorepo: crate `netkit`, aplikasi Tauri, dan UI Vue.
 - Setiap PR menjalankan uji unit Rust, clippy, dan type-check serta build UI.
-- Pipeline rilis membangun keempat target pada setiap tag rilis, lalu mengunggah artefak ke penyimpanan S3 Pemkab (RustFS).
+- Pipeline rilis desktop (`.github/workflows/release.yml`) membangun macOS (Apple silicon dan Intel) dan Windows pada setiap tag `v*`, lalu menerbitkan installer dan `latest.json` sebagai GitHub Release di repo rilis publik `manusiakemos/tabalong-nettools-releases` (kode sumber tetap privat). Build mobile diunggah ke toko aplikasi terpisah.
 - Penandatanganan: sertifikat Apple Developer, keystore Android, dan sertifikat penandatanganan kode Windows dikelola di rahasia CI, bukan di repositori.
-- Pembaruan otomatis desktop lewat Tauri updater dari endpoint publik di situs unduhan.
+- Pembaruan otomatis desktop lewat Tauri updater dari `releases/latest/download/latest.json` di repo rilis publik; paket ditandatangani dengan kunci updater dan diverifikasi aplikasi sebelum dipasang. Panduan: `docs/release.md`.
 
 ## Roadmap
 
@@ -206,6 +207,7 @@ Uji tertutup Google Play (minimal 12 penguji, 14 hari) dimulai di akhir M2 agar 
 | Bendera negara IP memakai API pihak ketiga (api.country.is) | IP publik target diketahui pihak luar; layanan bisa lambat, membatasi laju, atau berhenti | Hanya IP publik, bisa dimatikan di Pengaturan, cache di memori, kegagalan diabaikan tanpa mengganggu alat; dinyatakan di kebijakan privasi |
 | Telnet tidak terenkripsi | Kredensial bisa terbaca di jaringan | Peringatan sebelum terhubung; SSH direncanakan di v1.x |
 | Akun Google Play personal yang dibuat setelah 13 November 2023 wajib uji tertutup dengan minimal 12 penguji selama 14 hari berturut-turut sebelum bisa mengajukan produksi | Rilis Android publik tertunda minimal 14 hari bila uji terlambat dimulai | Daftar akun sekarang; mulai uji tertutup di akhir M2 dengan 15 sampai 20 penguji; uji berjalan bersamaan dengan M3 |
+| HTTP Benchmark disalahgunakan untuk membanjiri server orang lain | Risiko hukum dan reputasi | Khusus desktop; batas keras 64 koneksi dan 30 detik di Rust; konfirmasi kepemilikan setiap kali mulai; ketentuan penggunaan menyebutnya |
 | Toko aplikasi bisa menolak atau meninjau ketat alat pemindai port dan LAN | Rilis publik tertunda atau ditolak | Deskripsi toko menjelaskan penggunaan sah; peringatan penggunaan; hanya TCP connect dan ping, tanpa fitur serangan |
 
 ## Keputusan dan asumsi
@@ -220,6 +222,8 @@ Keputusan berasal dari Hafiz; asumsi dibuat agar rencana lengkap dan bisa diubah
 | Stack UI | Vue 3 + Vite tanpa Nuxt | Keputusan |
 | Penyimpanan lokal | SQLite biasa di v1; SQLCipher ditunda ke v1.x | Keputusan |
 | Bendera negara IP | Lewat API online api.country.is (bukan database offline), dengan sakelar untuk mematikannya | Keputusan |
+| HTTP Benchmark | Masuk sebagai alat khusus desktop dengan batas 64 koneksi dan 30 detik; tidak ada di mobile | Keputusan |
+| Distribusi pembaruan desktop | GitHub Releases di repo rilis publik terpisah, bukan RustFS | Keputusan |
 | Akun toko aplikasi | Akun Apple Developer personal (non-organisasi) | Keputusan |
 | Akun Google Play | Akun pengembang personal, sama seperti Apple | Keputusan |
 | Jenis rilis | Publik di toko aplikasi, bukan internal | Asumsi dari keputusan di atas |
