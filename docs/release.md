@@ -26,12 +26,29 @@ perlu token pribadi.
    - Cadangkan kedua berkas di password manager. Kunci yang hilang berarti aplikasi yang
      sudah terpasang tidak bisa diperbarui lagi; pengguna harus memasang ulang manual.
    - Bila kunci diganti, perbarui `pubkey` dan rilis versi baru sebelum kunci lama dibuang.
-2. **Penandatanganan kode (disarankan).** Tanpa ini installer tetap dibangun, tetapi macOS
-   Gatekeeper dan Windows SmartScreen akan memperingatkan pengguna.
-   - macOS: `APPLE_CERTIFICATE` (sertifikat Developer ID Application `.p12` dalam base64),
-     `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, dan untuk notarisasi
-     `APPLE_ID`, `APPLE_PASSWORD` (app-specific password), `APPLE_TEAM_ID`.
-   - Windows: `WINDOWS_CERTIFICATE` (`.pfx` dalam base64) dan `WINDOWS_CERTIFICATE_PASSWORD`.
+2. **Penandatanganan dan notarisasi macOS (wajib).** Build macOS berhenti dengan error bila salah satu
+   secret Apple belum ada, karena Gatekeeper menolak aplikasi tanpa tanda tangan yang diunduh dari
+   internet.
+   1. Daftar Apple Developer Program atas nama penerbit, lalu catat Team ID (*Membership details*).
+   2. Di *Certificates, Identifiers & Profiles* > *Certificates*, buat **Developer ID Application**
+      (bukan *Apple Development* atau *Apple Distribution*). Unduh dan buka berkasnya agar masuk Keychain.
+   3. Di Keychain Access, ekspor sertifikat beserta kuncinya sebagai `.p12` dengan password.
+   4. Buat app-specific password di https://account.apple.com (*Sign-In and Security*) untuk notarisasi.
+   5. Simpan secret:
+
+      ```sh
+      base64 -i developer-id.p12 | gh secret set APPLE_CERTIFICATE
+      gh secret set APPLE_CERTIFICATE_PASSWORD          # password .p12
+      gh secret set APPLE_SIGNING_IDENTITY --body "Developer ID Application: <Nama> (<TEAM_ID>)"
+      gh secret set APPLE_ID --body <email Apple ID>
+      gh secret set APPLE_PASSWORD                      # app-specific password
+      gh secret set APPLE_TEAM_ID --body <TEAM_ID>
+      ```
+
+      Nama identitas yang tepat terlihat dengan `security find-identity -v -p codesigning`.
+3. **Penandatanganan Windows (disarankan).** Tanpa ini installer tetap dibangun, tetapi Windows
+   SmartScreen akan memperingatkan pengguna. Secret: `WINDOWS_CERTIFICATE` (`.pfx` dalam base64) dan
+   `WINDOWS_CERTIFICATE_PASSWORD`.
 
 Menyimpan secret dari terminal (contoh):
 
@@ -49,6 +66,14 @@ gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD < ~/.tauri/tabalong-nettools.ke
 3. Pantau workflow *Release (desktop)*. Setelah job *Publish release* hijau, aplikasi
    desktop yang terpasang menawarkan pembaruan saat dibuka berikutnya (paling banyak sekali
    sehari), atau langsung lewat Pengaturan > Tentang > Periksa pembaruan.
+
+### Rilis satu platform saja
+
+Tag selalu membangun semua platform. Untuk menerbitkan sebagian (misalnya rilis pertama hanya macOS),
+jalankan workflow manual dari `main`: tab Actions > *Release (desktop)* > *Run workflow* > pilih
+`macos` (atau `windows`). Workflow membuat tag `v<versi>` dari `tauri.conf.json` saat release terbit,
+dan hanya memeriksa platform yang dibangun di `latest.json`. Platform lain bisa menyusul di versi
+berikutnya; aplikasi di platform yang belum ada di `latest.json` tidak menerima pembaruan dari rilis itu.
 
 ## Situs web
 
