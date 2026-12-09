@@ -50,6 +50,26 @@ gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD < ~/.tauri/tabalong-nettools.ke
    desktop yang terpasang menawarkan pembaruan saat dibuka berikutnya (paling banyak sekali
    sehari), atau langsung lewat Pengaturan > Tentang > Periksa pembaruan.
 
+## Situs web
+
+Situs web (repo `manusiakemos/tabalong-nettools-web`) membaca rilis `latest` saat dibangun, jadi
+halaman unduhannya mengikuti rilis baru setelah situs dibangun ulang. Job *Publish release* memicu
+build ulang itu lewat `repository_dispatch` bernama `nettools-release`.
+
+Pemicu itu memakai token sendiri, bukan token workflow ini, karena `GITHUB_TOKEN` hanya berlaku di
+repo ini:
+
+1. Buat fine-grained personal access token yang hanya boleh mengakses repo `tabalong-nettools-web`,
+   dengan izin **Contents: Read and write**.
+2. Simpan sebagai secret `WEB_DEPLOY_PAT` di repo ini:
+
+   ```sh
+   gh secret set WEB_DEPLOY_PAT -R manusiakemos/tabalong-nettools
+   ```
+
+Selama secret itu belum ada, langkahnya dilewati dengan catatan dan rilis tetap terbit. Situs juga
+bisa dibangun ulang manual dari repo situs (workflow *Deploy*).
+
 ## Build lokal
 
 `createUpdaterArtifacts` aktif, jadi `bun tauri build` di mesin lokal butuh kunci privat:
