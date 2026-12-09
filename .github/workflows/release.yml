@@ -9,7 +9,8 @@ name: Release (desktop)
 # Required secrets (see docs/release.md):
 #   TAURI_SIGNING_PRIVATE_KEY           updater signing key (bun tauri signer generate)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-# Required for macOS builds (they fail without them, so no unsigned Mac app is published):
+# Required for macOS builds (they fail without them, unless a manual run sets
+# macos_unsigned, which builds an ad-hoc signed app that is not notarized):
 #   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
 #   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
 # Optional (an unsigned installer is built when missing):
@@ -26,6 +27,10 @@ on:
         type: choice
         options: [all, macos, windows]
         default: all
+      macos_unsigned:
+        description: Allow a macOS build without Developer ID signing and notarization (ad-hoc signed; users must allow it once in System Settings)
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -145,24 +150,32 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MACOS_UNSIGNED: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_unsigned }}
         run: |
-          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
-            val="${!v}"
-            if [ -n "$val" ]; then
-              {
-                echo "$v<<__EOF__"
-                echo "$val"
-                echo "__EOF__"
-              } >> "$GITHUB_ENV"
-            fi
-          done
-          # Public macOS builds must be signed and notarized (Gatekeeper blocks
-          # unsigned downloads), so a missing secret stops the release.
+          vars="APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID"
           missing=""
-          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+          for v in $vars; do
             [ -n "${!v}" ] || missing="$missing $v"
           done
-          if [ -n "$missing" ]; then
+          if [ -z "$missing" ]; then
+            for v in $vars; do
+              {
+                echo "$v<<__EOF__"
+                echo "${!v}"
+                echo "__EOF__"
+              } >> "$GITHUB_ENV"
+            done
+          elif [ "$MACOS_UNSIGNED" = "true" ]; then
+            # Ad-hoc signing seals the bundle, so Gatekeeper offers "Open Anyway"
+            # instead of reporting the downloaded app as damaged. No Apple variable
+            # is exported, so a partial set of secrets cannot override it.
+            echo "::warning::macOS build is ad-hoc signed and not notarized (macos_unsigned; missing:$missing)"
+            cfg="$RUNNER_TEMP/adhoc-sign.json"
+            echo '{"bundle":{"macOS":{"signingIdentity":"-"}}}' > "$cfg"
+            echo "SIGN_ARGS=--config $cfg" >> "$GITHUB_ENV"
+          else
+            # Public macOS builds must be signed and notarized (Gatekeeper blocks
+            # unsigned downloads), so a missing secret stops the release.
             echo "::error::Missing Apple secrets:$missing (see docs/release.md)"
             exit 1
           fi
@@ -217,3 +230,40 @@ jobs:
           gh api repos/manusiakemos/tabalong-nettools-web/dispatches \
             -f event_type=nettools-release \
             -F "client_payload[ref]=$GITHUB_REF_NAME"
+
+      # Updates the cask in manusiakemos/homebrew-tap from
+      # packaging/homebrew/tabalong-nettools.rb.in. Skipped until HOMEBREW_TAP_PAT is
+      # set (see docs/release.md) or when no macOS build was published; never
+      # allowed to fail a release.
+      - uses: actions/checkout@v4
+        if: contains(needs.draft.outputs.updater_keys, 'darwin')
+        continue-on-error: true
+        with:
+          sparse-checkout: packaging/homebrew
+      - name: Update the Homebrew cask
+        if: contains(needs.draft.outputs.updater_keys, 'darwin')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_PAT }}
+          ID: ${{ needs.draft.outputs.release_id }}
+          TAG: ${{ needs.draft.outputs.tag }}
+          MACOS_UNSIGNED: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_unsigned }}
+          # Only checked for presence, to tell whether the build was notarized.
+          HAS_APPLE: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' && secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+        run: |
+          # Same rule as the build step: ad-hoc only when allowed and secrets are missing.
+          UNSIGNED=false
+          if [ "$HAS_APPLE" != "true" ] && [ "$MACOS_UNSIGNED" = "true" ]; then UNSIGNED=true; fi
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_PAT is not set, so the Homebrew cask was not updated."
+            exit 0
+          fi
+          packaging/homebrew/render-cask.sh "$GITHUB_REPOSITORY" "$ID" "$TAG" "$UNSIGNED" > cask.rb
+          cat cask.rb
+          # A 404 (first publish) prints the error JSON, so discard the output on failure.
+          sha=$(GH_TOKEN="$TAP_TOKEN" gh api repos/manusiakemos/homebrew-tap/contents/Casks/tabalong-nettools.rb --jq .sha 2>/dev/null) || sha=""
+          GH_TOKEN="$TAP_TOKEN" gh api -X PUT repos/manusiakemos/homebrew-tap/contents/Casks/tabalong-nettools.rb \
+            -f message="tabalong-nettools ${TAG#v}" \
+            -f content="$(base64 -w0 cask.rb)" \
+            ${sha:+-f sha="$sha"} --jq .commit.html_url
