@@ -18,6 +18,8 @@ export interface Settings {
   acceptedTerms: boolean
   /** Look up the country of public IPs via api.country.is (default on) */
   ipFlags: boolean
+  /** Desktop: check for a new version at most once a day (default on) */
+  autoUpdate: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -31,6 +33,7 @@ export const DEFAULT_SETTINGS: Settings = {
   retentionMax: 500,
   acceptedTerms: false,
   ipFlags: true,
+  autoUpdate: true,
 }
 
 const LS_KEY = 'nettools.settings.dev'
@@ -59,13 +62,14 @@ function parse(raw: Record<string, string>): Partial<Settings> {
   out.acceptedTerms = raw.acceptedTerms === '1'
   // Missing key = on; only an explicit "0" turns it off.
   out.ipFlags = raw.ipFlags !== '0'
+  out.autoUpdate = raw.autoUpdate !== '0'
   for (const k of Object.keys(out) as (keyof Settings)[]) if (out[k] === undefined) delete out[k]
   return out
 }
 
 function serialize<K extends keyof Settings>(key: K, value: Settings[K]): string {
   if (key === 'customResolvers') return JSON.stringify(value)
-  if (key === 'acceptedTerms' || key === 'ipFlags') return value ? '1' : '0'
+  if (key === 'acceptedTerms' || key === 'ipFlags' || key === 'autoUpdate') return value ? '1' : '0'
   return String(value)
 }
 

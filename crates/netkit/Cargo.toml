@@ -18,6 +18,17 @@ if-addrs = "0.16"
 dns-lookup = "4"
 futures = "0.3"
 
+# HTTP Benchmark is desktop only.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+hdrhistogram = { version = "7", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+webpki-roots = "1"
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

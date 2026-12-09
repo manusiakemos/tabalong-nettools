@@ -24,6 +24,7 @@ pub const SETTING_KEYS: &[&str] = &[
     "retentionMax",
     "acceptedTerms",
     "ipFlags",
+    "autoUpdate",
 ];
 
 const SCHEMA: &str = r#"

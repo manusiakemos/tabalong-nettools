@@ -6,6 +6,8 @@
 //! every 200 ms so a stop request finishes in well under a second.
 
 pub mod dns;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod httpbench;
 pub mod icmp;
 pub mod lanscan;
 pub mod netinfo;
@@ -145,7 +147,11 @@ pub enum ToolKind {
     Whois,
     Telnet,
     Lanscan,
+    Httpbench,
 }
+
+/// HTTP Benchmark is compiled for desktop targets only.
+pub const HTTPBENCH_SUPPORTED: bool = cfg!(not(any(target_os = "android", target_os = "ios")));
 
 impl ToolKind {
     pub fn as_str(self) -> &'static str {
@@ -157,6 +163,7 @@ impl ToolKind {
             ToolKind::Whois => "whois",
             ToolKind::Telnet => "telnet",
             ToolKind::Lanscan => "lanscan",
+            ToolKind::Httpbench => "httpbench",
         }
     }
 }
@@ -189,6 +196,13 @@ pub async fn run_tool(kind: ToolKind, raw: Value, ctx: &Ctx, input: Option<mpsc:
             summary(telnet::run(params(raw)?, ctx, input).await?)
         }
         ToolKind::Lanscan => summary(lanscan::run(params(raw)?, ctx).await?),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        ToolKind::Httpbench => summary(httpbench::run(params(raw)?, ctx).await?),
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        ToolKind::Httpbench => {
+            let _ = raw;
+            Err(Error::Other("HTTP Benchmark is only available on desktop".into()))
+        }
     }
 }
 

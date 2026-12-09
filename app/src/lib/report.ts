@@ -7,6 +7,8 @@ import { i18n } from '@/i18n'
 import type {
   DnsItem,
   DnsSummary,
+  HttpbenchItem,
+  HttpbenchSummary,
   ItemMap,
   LanscanItem,
   LanscanSummary,
@@ -23,7 +25,7 @@ import type {
   WhoisItem,
   WhoisSummary,
 } from './ipc'
-import { fmtDateTime, fmtDuration, fmtMs, fmtPct } from './format'
+import { fmtBytes, fmtDateTime, fmtDuration, fmtMs, fmtPct, fmtRate } from './format'
 
 export interface Report {
   title: string
@@ -219,6 +221,49 @@ function buildToolReport(input: ReportInput): Report {
           fmtMs(i.rttMs),
           i.services.join(', ') || '-',
         ]),
+      }
+    }
+    case 'httpbench': {
+      const items = input.items as HttpbenchItem[]
+      const s = input.summary as HttpbenchSummary | null
+      const lat = s?.latency
+      const lines: string[] = []
+      if (s?.statusCodes.length) {
+        lines.push(`${t('httpbench.responses')}:`, ...s.statusCodes.map((c) => `  HTTP ${c.code}: ${c.count}`))
+      }
+      if (s && s.errors.total > 0) {
+        lines.push(
+          `${t('httpbench.errors')}:`,
+          `  ${t('httpbench.errConnect')}: ${s.errors.connect}`,
+          `  ${t('httpbench.errTimeout')}: ${s.errors.timeout}`,
+          `  ${t('httpbench.errRead')}: ${s.errors.read}`,
+        )
+      }
+      return {
+        ...base,
+        summary: s
+          ? [
+              ['URL', s.url],
+              [t('httpbench.ip'), s.ip],
+              [t('httpbench.connections'), String(s.connections)],
+              [t('httpbench.elapsed'), fmtDuration(s.durationMs)],
+              [t('httpbench.requests'), String(s.requests)],
+              [t('httpbench.rps'), fmtRate(s.rps)],
+              [t('httpbench.transfer'), `${fmtBytes(s.bytesPerSec)}/s`],
+              [t('httpbench.avg'), fmtMs(lat?.avgMs)],
+              [t('httpbench.stdev'), fmtMs(lat?.stdevMs)],
+              [t('httpbench.maxLatency'), fmtMs(lat?.maxMs)],
+              ['p50', fmtMs(lat?.p50Ms, 2)],
+              ['p75', fmtMs(lat?.p75Ms, 2)],
+              ['p90', fmtMs(lat?.p90Ms, 2)],
+              ['p99', fmtMs(lat?.p99Ms, 2)],
+              [t('httpbench.errors'), String(s.errors.total)],
+              [t('httpbench.non2xx'), String(s.non2xx)],
+            ]
+          : [],
+        columns: [t('httpbench.second'), t('httpbench.rps'), 'p50', 'p99', t('httpbench.errors')],
+        rows: items.map((i) => [i.t.toFixed(1), fmtRate(i.rps), fmtMs(i.p50Ms), fmtMs(i.p99Ms), String(i.errors)]),
+        text: lines.length ? lines.join('\n') : undefined,
       }
     }
   }

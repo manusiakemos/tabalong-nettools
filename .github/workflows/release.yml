@@ -1,0 +1,178 @@
+name: Release (desktop)
+
+# Builds the signed desktop installers for a `v*` tag and publishes them,
+# together with the updater manifest `latest.json`, as a GitHub release of this
+# (public) repository. The in-app updater reads
+# https://github.com/manusiakemos/tabalong-nettools/releases/latest/download/latest.json
+#
+# Required secrets (see docs/release.md):
+#   TAURI_SIGNING_PRIVATE_KEY           updater signing key (bun tauri signer generate)
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+# Optional (unsigned installers are built when missing):
+#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+#   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
+#   WINDOWS_CERTIFICATE (base64 .pfx), WINDOWS_CERTIFICATE_PASSWORD
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# Releases are created with the workflow token, which needs write access to contents.
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  draft:
+    name: Create draft release
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create.outputs.release_id }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read app version
+        id: version
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$version" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match tauri.conf.json version $version"
+            exit 1
+          fi
+      - name: Create or reuse the draft release
+        id: create
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          published=$(gh api "repos/$repo/releases" --jq ".[] | select(.tag_name == \"$TAG\" and .draft == false) | .id" | head -n1)
+          if [ -n "$published" ]; then
+            echo "::error::$TAG is already published in $repo; bump the version instead of overwriting a live release"
+            exit 1
+          fi
+          id=$(gh api "repos/$repo/releases" --jq ".[] | select(.tag_name == \"$TAG\" and .draft == true) | .id" | head -n1)
+          if [ -z "$id" ]; then
+            id=$(gh api "repos/$repo/releases" -X POST \
+              -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" -f name="Tabalong NetTools $TAG" \
+              -f body="Installer desktop Tabalong NetTools $TAG. Aplikasi desktop memperbarui diri secara otomatis." \
+              -F draft=true --jq .id)
+          fi
+          echo "release_id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: draft
+    strategy:
+      fail-fast: true
+      # tauri-action merges each platform into latest.json on the release;
+      # running the jobs one after another keeps that merge race-free.
+      max-parallel: 1
+      matrix:
+        include:
+          - name: macOS (Apple silicon)
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - name: macOS (Intel)
+            os: macos-latest
+            target: x86_64-apple-darwin
+          - name: Windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    env:
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - uses: oven-sh/setup-bun@v2
+      - name: Install JS dependencies
+        run: |
+          bun install --frozen-lockfile
+          cd app && bun install --frozen-lockfile
+
+      - name: Import Windows code signing certificate
+        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'cert.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $pw = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
+          Remove-Item $pfx
+          $config = @{ bundle = @{ windows = @{ certificateThumbprint = $cert.Thumbprint; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com' } } } | ConvertTo-Json -Depth 5 -Compress
+          Set-Content -Path (Join-Path $env:RUNNER_TEMP 'sign.json') -Value $config
+          "SIGN_ARGS=--config $(Join-Path $env:RUNNER_TEMP 'sign.json')" >> $env:GITHUB_ENV
+
+      # Empty strings would make the bundler try to sign with nothing, so the
+      # Apple variables are only exported when the secrets exist.
+      - name: Apple signing environment
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            val="${!v}"
+            if [ -n "$val" ]; then
+              {
+                echo "$v<<__EOF__"
+                echo "$val"
+                echo "__EOF__"
+              } >> "$GITHUB_ENV"
+            fi
+          done
+          [ -n "$APPLE_CERTIFICATE" ] || echo "::warning::No Apple certificate: the macOS app is not signed or notarized"
+
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.draft.outputs.release_id }}
+          tagName: ${{ needs.draft.outputs.tag }}
+          releaseDraft: true
+          tauriScript: bun tauri
+          args: --target ${{ matrix.target }} ${{ env.SIGN_ARGS }}
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
+          retryAttempts: 1
+
+  publish:
+    name: Publish release
+    needs: [draft, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check latest.json and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ needs.draft.outputs.release_id }}
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          gh api "repos/$repo/releases/$ID" --jq '.assets[].name' | tee assets.txt
+          grep -qx 'latest.json' assets.txt || { echo "::error::latest.json missing"; exit 1; }
+          url=$(gh api "repos/$repo/releases/$ID" --jq '.assets[] | select(.name == "latest.json") | .url')
+          gh api -H 'Accept: application/octet-stream' "$url" > latest.json
+          jq -e '.platforms["darwin-aarch64"].signature and .platforms["darwin-x86_64"].signature and .platforms["windows-x86_64"].signature' latest.json
+          # Publishing makes it `releases/latest`, which is what installed apps poll.
+          gh api "repos/$repo/releases/$ID" -X PATCH -F draft=false -f make_latest=true --jq .html_url

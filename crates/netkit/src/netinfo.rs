@@ -20,6 +20,7 @@ pub struct Capabilities {
     pub icmp: bool,
     pub traceroute: bool,
     pub arp: bool,
+    pub httpbench: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -121,6 +122,7 @@ pub fn info() -> NetInfo {
             icmp,
             traceroute: icmp,
             arp: ARP_SUPPORTED,
+            httpbench: crate::HTTPBENCH_SUPPORTED,
         },
     }
 }

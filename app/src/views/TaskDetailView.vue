@@ -15,6 +15,7 @@ import DnsResults from '@/components/results/DnsResults.vue'
 import PortscanResults from '@/components/results/PortscanResults.vue'
 import WhoisResults from '@/components/results/WhoisResults.vue'
 import LanscanResults from '@/components/results/LanscanResults.vue'
+import HttpbenchResults from '@/components/results/HttpbenchResults.vue'
 import { isTauri, taskGet, type TaskRow, type TelnetSummary } from '@/lib/ipc'
 import { buildReport } from '@/lib/report'
 import { errorMessage, fmtDateTime, fmtDuration, stripAnsi } from '@/lib/format'
@@ -198,6 +199,7 @@ async function remove() {
       <PortscanResults v-else-if="row.kind === 'portscan'" :items="items" :summary="summary" />
       <WhoisResults v-else-if="row.kind === 'whois'" :items="items" :summary="summary" :query="row.target" />
       <LanscanResults v-else-if="row.kind === 'lanscan'" :items="items" :summary="summary" />
+      <HttpbenchResults v-else-if="row.kind === 'httpbench'" :items="items" :summary="summary" />
       <template v-else-if="row.kind === 'telnet'">
         <StatGrid v-if="telnetStats.length" :stats="telnetStats" :title="t('task.summary')" />
         <!-- Antigravity `.codebox`: always dark in both themes -->

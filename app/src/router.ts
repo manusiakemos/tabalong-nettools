@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 import HomeView from './views/HomeView.vue'
+import { isDesktop } from './lib/platform'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -33,6 +34,14 @@ const routes: RouteRecordRaw[] = [
     name: 'lanscan',
     component: () => import('./views/LanscanView.vue'),
     meta: { title: 'tools.lanscan.name', parent: '/' },
+  },
+  {
+    path: '/httpbench',
+    name: 'httpbench',
+    component: () => import('./views/HttpbenchView.vue'),
+    meta: { title: 'tools.httpbench.name', parent: '/' },
+    // Desktop only: on mobile the tool is not listed and the route goes home.
+    beforeEnter: () => (isDesktop() ? true : { path: '/' }),
   },
   { path: '/servers', name: 'servers', component: () => import('./views/ServersView.vue'), meta: { title: 'nav.servers', parent: '/' } },
   { path: '/tasks', name: 'tasks', component: () => import('./views/TasksView.vue'), meta: { title: 'nav.tasks', parent: '/' } },

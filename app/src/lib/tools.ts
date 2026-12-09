@@ -1,6 +1,7 @@
 import type { Component } from 'vue'
-import { Activity, FileSearch, Globe, History, Network, Radar, Route, Server, Settings, SquareTerminal } from 'lucide-vue-next'
+import { Activity, FileSearch, Gauge, Globe, History, Network, Radar, Route, Server, Settings, SquareTerminal } from 'lucide-vue-next'
 import type { TaskKind } from './ipc'
+import { isDesktop } from './platform'
 
 export interface ToolMeta {
   kind: TaskKind
@@ -10,9 +11,11 @@ export interface ToolMeta {
   icon: Component
   /** whether the tool takes a port from `?port=` */
   usesPort?: boolean
+  /** hidden on iOS and Android */
+  desktopOnly?: boolean
 }
 
-export const TOOLS: ToolMeta[] = [
+const ALL_TOOLS: ToolMeta[] = [
   { kind: 'ping', route: 'ping', path: '/ping', icon: Activity },
   { kind: 'traceroute', route: 'traceroute', path: '/traceroute', icon: Route },
   { kind: 'dns', route: 'dns', path: '/dns', icon: Globe },
@@ -20,9 +23,14 @@ export const TOOLS: ToolMeta[] = [
   { kind: 'whois', route: 'whois', path: '/whois', icon: FileSearch },
   { kind: 'telnet', route: 'telnet', path: '/telnet', icon: SquareTerminal, usesPort: true },
   { kind: 'lanscan', route: 'lanscan', path: '/lanscan', icon: Network },
+  { kind: 'httpbench', route: 'httpbench', path: '/httpbench', icon: Gauge, usesPort: true, desktopOnly: true },
 ]
 
-export const toolByKind = (kind: TaskKind) => TOOLS.find((t) => t.kind === kind)!
+/** Tools available on this platform; every menu reads this list. */
+export const TOOLS: ToolMeta[] = ALL_TOOLS.filter((t) => !t.desktopOnly || isDesktop())
+
+/** Any known kind, also one hidden here (e.g. history imported from desktop). */
+export const toolByKind = (kind: TaskKind) => ALL_TOOLS.find((t) => t.kind === kind)!
 
 export const DATA_SCREENS = [
   { route: 'servers', path: '/servers', icon: Server, key: 'nav.servers' },

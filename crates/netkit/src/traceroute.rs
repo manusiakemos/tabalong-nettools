@@ -125,3 +125,107 @@ pub async fn run(p: TracerouteParams, ctx: &Ctx) -> Result<TracerouteSummary> {
         reached,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    use crate::{CancellationToken, TaskEvent};
+
+    fn ctx() -> (Ctx, Arc<Mutex<Vec<TaskEvent>>>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        (
+            Ctx::new(CancellationToken::new(), move |e| sink.lock().unwrap().push(e)),
+            events,
+        )
+    }
+
+    #[test]
+    fn params_default_and_camel_case() {
+        let p: TracerouteParams = serde_json::from_str(r#"{"host":"example.com"}"#).unwrap();
+        assert_eq!(
+            (p.max_hops, p.timeout_ms, p.probes, p.resolve_names),
+            (30, 2000, 3, true)
+        );
+        let p: TracerouteParams =
+            serde_json::from_str(r#"{"host":"a","maxHops":5,"timeoutMs":300,"probes":1,"resolveNames":false}"#)
+                .unwrap();
+        assert_eq!(
+            (p.max_hops, p.timeout_ms, p.probes, p.resolve_names),
+            (5, 300, 1, false)
+        );
+    }
+
+    #[test]
+    fn hop_serializes_camel_case_with_missing_replies() {
+        let hop = Hop {
+            ttl: 2,
+            ip: None,
+            hostname: None,
+            rtts_ms: vec![None, Some(1.5)],
+            reached: false,
+        };
+        let v = serde_json::to_value(hop).unwrap();
+        assert_eq!(v["rttsMs"], serde_json::json!([null, 1.5]));
+        assert!(v["ip"].is_null());
+    }
+
+    #[tokio::test]
+    async fn empty_host_is_rejected() {
+        let (ctx, _) = ctx();
+        let r = run(TracerouteParams::default(), &ctx).await;
+        assert!(matches!(r, Err(Error::InvalidParams(_))));
+    }
+
+    /// Loopback is one hop away. Skipped where ICMP sockets are not allowed.
+    #[tokio::test]
+    async fn loopback_is_reached_in_one_hop() {
+        let lo = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+        if !icmp::available(lo) {
+            eprintln!("ICMP not available here, skipping");
+            return;
+        }
+        let (ctx, events) = ctx();
+        let p = TracerouteParams {
+            host: "127.0.0.1".into(),
+            max_hops: 5,
+            timeout_ms: 1000,
+            probes: 2,
+            resolve_names: false,
+        };
+        let s = run(p, &ctx).await.unwrap();
+        assert!(s.reached);
+        assert_eq!(s.hops, 1);
+        let items = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, TaskEvent::Item { .. }))
+            .count();
+        assert_eq!(items, 1);
+    }
+
+    #[tokio::test]
+    async fn cancelled_before_start_emits_nothing() {
+        let (ctx, events) = ctx();
+        ctx.cancel.cancel();
+        let p = TracerouteParams {
+            host: "127.0.0.1".into(),
+            ..Default::default()
+        };
+        // Either the ICMP check fails (no sockets) or the loop exits at once.
+        if let Ok(s) = run(p, &ctx).await {
+            assert_eq!(s.hops, 0);
+            assert!(!s.reached);
+        }
+        assert!(
+            !events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, TaskEvent::Item { .. }))
+        );
+    }
+}

@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getVersion } from '@tauri-apps/api/app'
 import { platform } from '@tauri-apps/plugin-os'
-import { FileText, Monitor, Moon, Plus, Server as ServerIcon, ShieldCheck, Sun, X } from 'lucide-vue-next'
+import { FileText, LoaderCircle, Monitor, Moon, Plus, RefreshCw, Server as ServerIcon, ShieldCheck, Sun, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
@@ -17,13 +17,15 @@ import { LOCALES, type Locale } from '@/i18n'
 import { isTauri } from '@/lib/ipc'
 import { isIp } from '@/lib/net'
 import { intOr } from '@/lib/num'
-import { errorMessage } from '@/lib/format'
+import { errorMessage, fmtRelative } from '@/lib/format'
 import { useSettingsStore, type Settings, type Theme } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
+import { useUpdaterStore } from '@/stores/updater'
 
 const { t } = useI18n()
 const settings = useSettingsStore()
 const ui = useUiStore()
+const updater = useUpdaterStore()
 
 const version = ref('0.1.0')
 const os = ref('')
@@ -270,6 +272,27 @@ const row = 'flex flex-col gap-3 border-b border-outline-variant px-5 py-5 last:
             </div>
           </div>
           <p class="text-sm text-on-surface-variant">{{ t('settings.aboutBody') }}</p>
+        </div>
+        <div v-if="updater.supported" :class="row">
+          <div class="flex items-center justify-between gap-4">
+            <Label for="set-autoupdate" class="text-sm font-medium">{{ t('update.auto') }}</Label>
+            <Switch
+              id="set-autoupdate"
+              :model-value="settings.values.autoUpdate"
+              @update:model-value="(v: boolean) => update('autoUpdate', v)"
+            />
+          </div>
+          <p class="text-xs text-on-surface-variant">{{ t('update.autoHint') }}</p>
+          <div class="flex flex-wrap items-center gap-3">
+            <Button variant="outline" size="sm" :disabled="updater.busy" @click="updater.checkNow(true)">
+              <LoaderCircle v-if="updater.status === 'checking'" class="animate-spin" />
+              <RefreshCw v-else />
+              {{ t('update.checkNow') }}
+            </Button>
+            <span v-if="updater.lastChecked" class="text-xs text-on-surface-variant">
+              {{ t('update.lastChecked', { when: fmtRelative(updater.lastChecked) }) }}
+            </span>
+          </div>
         </div>
         <div :class="row">
           <span class="flex items-center gap-2 text-sm font-medium">

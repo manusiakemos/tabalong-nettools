@@ -25,6 +25,25 @@ export function fmtPct(v: number | null | undefined): string {
 
 const locale = () => (i18n.global.locale.value === 'en' ? 'en-GB' : 'id-ID')
 
+/** 1536 -> "1.5 KB" (binary units). */
+export function fmtBytes(v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return '-'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let n = v
+  let i = 0
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024
+    i++
+  }
+  return `${i === 0 ? Math.round(n) : n.toFixed(n >= 100 ? 0 : 1)} ${units[i]}`
+}
+
+/** Requests per second with sensible precision. */
+export function fmtRate(v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return '-'
+  return v >= 100 ? Math.round(v).toLocaleString('en-US') : v.toFixed(1)
+}
+
 export function fmtDateTime(ms: number): string {
   return new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(ms))
 }
