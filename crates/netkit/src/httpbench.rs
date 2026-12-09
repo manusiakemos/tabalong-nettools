@@ -838,9 +838,13 @@ mod tests {
         let mut p = params(&format!("http://127.0.0.1:{closed}/"));
         p.connections = 2;
         p.duration_sec = 1;
+        // Windows retries SYN to a closed local port for ~2 s before refusing,
+        // so a short timeout makes the failure land inside the 1 s run there too.
+        p.timeout_ms = 200;
         let s = run(p, &ctx).await.unwrap();
         assert_eq!(s.requests, 0);
-        assert!(s.errors.connect > 0);
+        assert!(s.errors.connect + s.errors.timeout > 0, "{:?}", s.errors);
+        assert_eq!(s.errors.read, 0);
         assert!(s.latency.is_none());
     }
 
