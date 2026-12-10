@@ -6,6 +6,8 @@ import {
   type FinishStatus,
   type ItemMap,
   type LanscanItem,
+  redactSshAuth,
+  type SshParams,
   type ParamsMap,
   type RunningTask,
   type SummaryMap,
@@ -154,7 +156,11 @@ export function useTask<K extends TaskKind>(kind: K): TaskState<K> {
     if (state.running) return
     reset()
     state.target = target
-    state.params = params
+    // The full params (with SSH secrets) only go to runTask; state keeps a redacted copy.
+    state.params =
+      kind === 'ssh'
+        ? ({ ...(params as SshParams), auth: redactSshAuth((params as SshParams).auth) } as ParamsMap[K])
+        : params
     state.running = true
     state.startedAt = Date.now()
     activity.set(kind, true)

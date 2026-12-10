@@ -88,6 +88,13 @@ async function chooseKeyFile() {
   }
 }
 
+/** Drop typed secrets from the UI. Reconnecting needs them again (or a saved credential). */
+function clearSecrets() {
+  password.value = ''
+  privateKey.value = ''
+  passphrase.value = ''
+}
+
 // ---------- session ----------
 
 const terminal = ref<InstanceType<typeof TerminalPanel> | null>(null)
@@ -181,6 +188,7 @@ function connect() {
         onLog: (message) => tm.info(message),
         onHostKey: (prompt) => (hostKeyPrompt.value = prompt),
         onConnected: (version) => {
+          clearSecrets()
           connected.value = true
           hostKeyPrompt.value = null
           if (version) tm.info(version)
@@ -192,6 +200,7 @@ function connect() {
           transcript += decoder.decode(bytes, { stream: true })
         },
         onFinished: (f) => {
+          clearSecrets()
           connected.value = false
           hostKeyPrompt.value = null
           pendingSave = null
@@ -201,7 +210,12 @@ function connect() {
       },
     )
     .then(() => {
-      if (task.status === 'error' && task.error && !task.taskId) tm.error(task.error)
+      if (task.status === 'error' && task.error && !task.taskId) {
+        // task_start itself was rejected: no finished event will follow
+        clearSecrets()
+        pendingSave = null
+        tm.error(task.error)
+      }
     })
 }
 
@@ -219,9 +233,6 @@ async function storePendingCredential() {
     // Next time: use the keychain instead of re-typing the secret.
     credentialId.value = saved.id
     method.value = 'saved'
-    password.value = ''
-    privateKey.value = ''
-    passphrase.value = ''
     ui.toast(t('ssh.credentialSaved'), 'success')
   } catch (e) {
     ui.toast(`${t('ssh.credentialSaveFailed')}: ${errorMessage(e)}`, 'error')
@@ -230,11 +241,13 @@ async function storePendingCredential() {
 
 async function replyHostKey(accept: boolean, remember: boolean) {
   const id = task.taskId
+  // Answer exactly the key that was shown; the backend rejects any other.
+  const fingerprint = hostKeyPrompt.value?.fingerprint
   hostKeyPrompt.value = null
-  if (!id) return
+  if (!id || !fingerprint) return
   if (!accept) terminal.value?.info(t('ssh.hostKeyRejected'))
   try {
-    await sshHostkeyReply(id, accept, remember)
+    await sshHostkeyReply(id, fingerprint, accept, remember)
   } catch (e) {
     ui.toast(errorMessage(e), 'error')
   }

@@ -229,8 +229,11 @@ async function remove() {
       <HttpbenchResults v-else-if="row.kind === 'httpbench'" :items="items" :summary="summary" />
       <template v-else-if="row.kind === 'telnet' || row.kind === 'ssh'">
         <StatGrid v-if="telnetStats.length" :stats="telnetStats" :title="t('task.summary')" />
+        <p v-if="row.kind === 'ssh'" role="note" class="flex gap-3 rounded-md bg-surface-container px-5 py-3 text-sm text-on-surface-variant">
+          {{ t('tasks.sshOutputNotStored') }}
+        </p>
         <!-- Antigravity `.codebox`: always dark in both themes -->
-        <section v-if="outputText" class="overflow-hidden rounded-lg border border-[rgba(var(--grey-50-rgb),.08)] bg-terminal">
+        <section v-else-if="outputText" class="overflow-hidden rounded-lg border border-[rgba(var(--grey-50-rgb),.08)] bg-terminal">
           <div class="border-b border-[rgba(var(--grey-50-rgb),.08)] px-5 py-2.5 font-mono text-xs text-terminal-fg">
             {{ t('tasks.output') }}
           </div>

@@ -289,18 +289,21 @@ impl SshConn {
         }
     }
 
-    /// Copies a remote file into `out`. Returns bytes copied.
+    /// Copies a remote file into the writer that `open_out` returns. The
+    /// remote file is opened first, so a missing or unreadable remote file
+    /// never touches the local one. Returns bytes copied.
     pub async fn download<W: AsyncWrite + Unpin>(
         &self,
         remote: &str,
-        out: &mut W,
+        open_out: impl FnOnce() -> Result<W>,
         cancel: &CancellationToken,
         progress: impl FnMut(u64, u64),
     ) -> Result<u64> {
         let s = self.session().await?;
         let total = sftp_err(s.metadata(remote).await).await?.size.unwrap_or(0);
         let mut file = sftp_err(s.open(remote).await).await?;
-        let done = copy(&mut file, out, total, cancel, &self.closed, progress).await?;
+        let mut out = open_out()?;
+        let done = copy(&mut file, &mut out, total, cancel, &self.closed, progress).await?;
         out.flush().await?;
         Ok(done)
     }

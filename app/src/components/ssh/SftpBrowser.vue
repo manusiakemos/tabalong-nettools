@@ -274,6 +274,17 @@ async function upload() {
     if (!picked) return
     const localPath = String(picked)
     const name = localName(localPath)
+    // The backend truncates an existing file: confirm first.
+    const existing = entries.value.find((e) => e.name === name)
+    if (existing) {
+      const ok = await ui.confirm({
+        title: t('sftp.overwriteTitle', { name }),
+        description: t('sftp.overwriteBody'),
+        confirmLabel: t('sftp.overwrite'),
+        destructive: true,
+      })
+      if (!ok) return
+    }
     const { row, channel } = track('up', name)
     try {
       row.transferId = await sftpUpload(props.taskId, localPath, join(path.value, name), channel)

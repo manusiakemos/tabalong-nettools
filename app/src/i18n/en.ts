@@ -325,6 +325,9 @@ const en: typeof id = {
     cancelTransfer: 'Cancel transfer',
     actions: 'Actions for {name}',
     nameInvalid: 'Name must not be empty or contain "/"',
+    overwriteTitle: 'Replace "{name}"?',
+    overwriteBody: 'A file with this name already exists in this folder. Its contents will be replaced by the upload.',
+    overwrite: 'Replace',
     kind: { file: 'File', dir: 'Folder', symlink: 'Link', other: 'Other' },
   },
   lanscan: {
@@ -406,6 +409,7 @@ const en: typeof id = {
     params: 'Parameters',
     output: 'Output',
     notFound: 'Task not found',
+    sshOutputNotStored: 'SSH terminal output is not kept in history, for security.',
     truncated: 'This result was too large, so only part of it was saved.',
     loadFailed: 'Could not load history',
     recent: 'Recently run',

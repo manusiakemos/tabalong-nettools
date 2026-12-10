@@ -71,12 +71,12 @@ Dijalankan di UI (`app/src/lib/geo.ts`), bukan di Rust: `GET https://api.country
 
 Satu koneksi SSH dipakai bersama oleh terminal dan SFTP: SFTP dibuka di atas tugas `ssh` yang sedang berjalan (`taskId`) setelah event `connected`, jadi login dan konfirmasi host key cukup sekali. Saat tugas berakhir, semua operasi SFTP-nya ikut dibatalkan.
 
-**Rahasia tidak pernah disimpan di SQLite.** Sebelum masuk Recent Tasks, `params.auth` disederhanakan menjadi `{ method, credentialId? }`; `password`, `privateKey`, dan `passphrase` dibuang. Rahasia yang disimpan pengguna ada di keychain OS (Keychain di macOS/iOS, Credential Manager di Windows, Keystore di Android) di bawah layanan `id.go.tabalongkab.nettools.ssh`, akun = `credentialId`. SQLite hanya menyimpan metadatanya.
+**Rahasia tidak pernah disimpan di SQLite.** Sebelum masuk Recent Tasks, `params.auth` disederhanakan menjadi `{ method, credentialId? }`; `password`, `privateKey`, dan `passphrase` dibuang. Keluaran terminal SSH juga tidak disimpan (bisa memuat token atau isi berkas rahasia), jadi `result.output` hanya ada untuk Telnet. Rahasia yang disimpan pengguna ada di keychain OS (Keychain di macOS/iOS, Credential Manager di Windows, Keystore di Android) di bawah layanan `id.go.tabalongkab.nettools.ssh`, akun = `credentialId`. SQLite hanya menyimpan metadatanya.
 
 ### Host key
 
 ```
-invoke('ssh_hostkey_reply', { taskId, accept: boolean, remember: boolean }) -> void
+invoke('ssh_hostkey_reply', { taskId, fingerprint, accept: boolean, remember: boolean }) -> void   // fingerprint = yang ditampilkan; jawaban untuk kunci lain ditolak
 invoke('known_hosts_list') -> KnownHost[]
 invoke('known_host_delete', { id }) -> void
 ```

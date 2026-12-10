@@ -323,6 +323,9 @@ export default {
     cancelTransfer: 'Batalkan transfer',
     actions: 'Aksi untuk {name}',
     nameInvalid: 'Nama tidak boleh kosong atau memuat "/"',
+    overwriteTitle: 'Timpa "{name}"?',
+    overwriteBody: 'Berkas dengan nama ini sudah ada di folder ini. Isinya akan diganti dengan berkas yang diunggah.',
+    overwrite: 'Timpa',
     kind: { file: 'Berkas', dir: 'Folder', symlink: 'Tautan', other: 'Lainnya' },
   },
   lanscan: {
@@ -404,6 +407,7 @@ export default {
     params: 'Parameter',
     output: 'Keluaran',
     notFound: 'Tugas tidak ditemukan',
+    sshOutputNotStored: 'Keluaran terminal SSH tidak disimpan di riwayat demi keamanan.',
     truncated: 'Hasil ini terlalu besar, jadi hanya sebagian yang disimpan.',
     loadFailed: 'Riwayat tidak bisa dimuat',
     recent: 'Terakhir dijalankan',

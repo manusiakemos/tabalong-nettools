@@ -18,13 +18,17 @@ use crate::AppState;
 use crate::db::{self, KnownHost, SshCredential};
 use crate::keychain::{self, Secret};
 
+/// The fingerprint a question is about, and where its (accept, remember) goes.
+type HostKeyWaiter = (String, oneshot::Sender<(bool, bool)>);
+
 /// SSH-specific runtime state, kept in [`AppState`].
 #[derive(Default)]
 pub struct SshState {
     /// Live connections by task id, for SFTP.
     conns: Mutex<HashMap<String, Arc<SshConn>>>,
-    /// Host key questions waiting for the user, by task id: (accept, remember).
-    waiters: Mutex<HashMap<String, oneshot::Sender<(bool, bool)>>>,
+    /// Host key questions waiting for the user, by task id: the fingerprint
+    /// asked about and where to send (accept, remember).
+    waiters: Mutex<HashMap<String, HostKeyWaiter>>,
     /// Running SFTP transfers by transfer id.
     transfers: Mutex<HashMap<String, CancellationToken>>,
     /// Whether the OS keychain could be opened.
@@ -76,28 +80,32 @@ pub fn redact_params(params: &Value) -> Value {
     out
 }
 
-/// Turns `auth: { method: "saved", credentialId }` into the stored password or
-/// key, and fills in the username from the credential when it was left empty.
-pub fn resolve_params(conn: &rusqlite::Connection, mut params: Value) -> Result<Value, String> {
-    let method = params
-        .pointer("/auth/method")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if method != "saved" {
-        return Ok(params);
+/// The saved credential a task refers to, if it uses one.
+pub fn saved_credential(conn: &rusqlite::Connection, params: &Value) -> Result<Option<SshCredential>, String> {
+    if params.pointer("/auth/method").and_then(Value::as_str) != Some("saved") {
+        return Ok(None);
     }
     let id = params
         .pointer("/auth/credentialId")
         .and_then(Value::as_str)
-        .ok_or("choose a saved credential")?
-        .to_string();
-    let cred = db::ssh_credential_get(conn, &id)?;
-    let secret = keychain::get(&id)?;
+        .filter(|id| !id.is_empty())
+        .ok_or("choose a saved credential")?;
+    db::ssh_credential_get(conn, id).map(Some)
+}
+
+/// Turns `auth: { method: "saved", credentialId }` into the stored password or
+/// key, and fills in the username from the credential when it was left empty.
+/// The caller reads `secret` from the keychain, which can block on an OS
+/// prompt, without holding the database lock and off the async workers.
+pub fn resolve_params(cred: &SshCredential, secret: Secret, mut params: Value) -> Result<Value, String> {
     params["auth"] = match cred.kind.as_str() {
-        "password" => json!({ "method": "password", "password": secret.password.unwrap_or_default() }),
+        "password" => json!({
+            "method": "password",
+            "password": secret.password.filter(|p| !p.is_empty()).ok_or("the saved password is empty")?,
+        }),
         _ => json!({
             "method": "key",
-            "privateKey": secret.private_key.unwrap_or_default(),
+            "privateKey": secret.private_key.filter(|k| !k.is_empty()).ok_or("the saved private key is empty")?,
             "passphrase": secret.passphrase,
         }),
     };
@@ -106,7 +114,7 @@ pub fn resolve_params(conn: &rusqlite::Connection, mut params: Value) -> Result<
         .and_then(Value::as_str)
         .is_none_or(|u| u.trim().is_empty());
     if username_empty {
-        params["username"] = Value::String(cred.username);
+        params["username"] = Value::String(cred.username.clone());
     }
     Ok(params)
 }
@@ -125,9 +133,16 @@ impl<R: Runtime> HostKeyVerifier for Verifier<R> {
         let ctx = self.ctx.clone();
         Box::pin(async move {
             let state = app.state::<AppState>();
-            let known = match state.db() {
-                Ok(conn) => db::known_hosts_for(&conn, &key.host, key.port).unwrap_or_default(),
-                Err(_) => Vec::new(),
+            // Without the known-hosts table a changed key could look new, so refuse.
+            let known = match state
+                .db()
+                .and_then(|conn| db::known_hosts_for(&conn, &key.host, key.port))
+            {
+                Ok(known) => known,
+                Err(e) => {
+                    ctx.log(format!("cannot read known hosts ({e}); connection refused"));
+                    return false;
+                }
             };
             if known
                 .iter()
@@ -143,7 +158,7 @@ impl<R: Runtime> HostKeyVerifier for Verifier<R> {
                 .map(|(_, fp)| fp.clone());
 
             let (tx, rx) = oneshot::channel();
-            lock(&state.ssh.waiters).insert(task_id.clone(), tx);
+            lock(&state.ssh.waiters).insert(task_id.clone(), (key.fingerprint.clone(), tx));
             ctx.emit(TaskEvent::HostKey {
                 host: key.host.clone(),
                 port: key.port,
@@ -164,19 +179,21 @@ impl<R: Runtime> HostKeyVerifier for Verifier<R> {
                 ctx.log("host key not confirmed in time");
                 return false;
             };
-            if accept
-                && remember
-                && let Ok(conn) = state.db()
-            {
-                let _ = db::known_host_save(
-                    &conn,
-                    &key.host,
-                    key.port,
-                    &key.algorithm,
-                    &key.fingerprint,
-                    &key.openssh,
-                    changed,
-                );
+            if accept && remember {
+                let saved = state.db().and_then(|conn| {
+                    db::known_host_save(
+                        &conn,
+                        &key.host,
+                        key.port,
+                        &key.algorithm,
+                        &key.fingerprint,
+                        &key.openssh,
+                        changed,
+                    )
+                });
+                if let Err(e) = saved {
+                    ctx.log(format!("host key accepted but not remembered: {e}"));
+                }
             }
             accept
         })
@@ -187,13 +204,20 @@ impl<R: Runtime> HostKeyVerifier for Verifier<R> {
 pub fn ssh_hostkey_reply(
     state: State<'_, AppState>,
     task_id: String,
+    fingerprint: String,
     accept: bool,
     remember: bool,
 ) -> Result<(), String> {
-    let tx = lock(&state.ssh.waiters)
-        .remove(&task_id)
-        .ok_or("no host key question is waiting for this session")?;
-    let _ = tx.send((accept, remember));
+    let mut waiters = lock(&state.ssh.waiters);
+    // The answer must be about the key that was shown.
+    match waiters.get(&task_id) {
+        Some((asked, _)) if *asked == fingerprint => {}
+        Some(_) => return Err("this answer is for a different host key".into()),
+        None => return Err("no host key question is waiting for this session".into()),
+    }
+    if let Some((_, tx)) = waiters.remove(&task_id) {
+        let _ = tx.send((accept, remember));
+    }
     Ok(())
 }
 
@@ -289,7 +313,15 @@ pub async fn ssh_credential_save(
             .await
             .map_err(|e| e.to_string())??;
     }
-    db::ssh_credential_upsert(&*state.db()?, &c)?;
+    let saved = state.db().and_then(|conn| db::ssh_credential_upsert(&conn, &c));
+    if let Err(e) = saved {
+        // A new credential must not leave an orphaned secret behind.
+        if existing.is_none() {
+            let id = c.id.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || keychain::delete(&id)).await;
+        }
+        return Err(e);
+    }
     Ok(c)
 }
 
@@ -414,10 +446,35 @@ pub async fn sftp_download<R: Runtime>(
     on_progress: Channel<Transfer>,
 ) -> Result<String, String> {
     let conn = state.ssh.conn(&task_id)?;
-    let mut file = open_local(&app, &local_path, true)?;
+    let opener = app.clone();
     Ok(start_transfer(app, on_progress, move |cancel, progress| {
-        Box::pin(async move { conn.download(&remote_path, &mut file, &cancel, progress).await })
+        Box::pin(async move {
+            let opened = std::sync::atomic::AtomicBool::new(false);
+            let result = conn
+                .download(
+                    &remote_path,
+                    || {
+                        opened.store(true, std::sync::atomic::Ordering::Relaxed);
+                        open_local(&opener, &local_path, true).map_err(netkit::Error::Other)
+                    },
+                    &cancel,
+                    progress,
+                )
+                .await;
+            if result.is_err() && opened.load(std::sync::atomic::Ordering::Relaxed) {
+                remove_partial(&local_path);
+            }
+            result
+        })
     }))
+}
+
+/// Removes a partly written download. Content URIs (Android/iOS documents)
+/// cannot be unlinked from here; the error shown to the user covers them.
+fn remove_partial(path: &str) {
+    if let Ok(FilePath::Path(p)) = FilePath::from_str(path) {
+        let _ = std::fs::remove_file(p);
+    }
 }
 
 #[tauri::command]

@@ -145,10 +145,20 @@ async fn task_start(
     };
     // Saved SSH credentials are read from the keychain only now, and only the
     // running task ever holds the secret.
-    let params = if kind == ToolKind::Ssh {
-        ssh::resolve_params(&*state.db()?, params)?
+    let saved = if kind == ToolKind::Ssh {
+        ssh::saved_credential(&*state.db()?, &params)?
     } else {
-        params
+        None
+    };
+    let params = match saved {
+        Some(cred) => {
+            let id = cred.id.clone();
+            let secret = tauri::async_runtime::spawn_blocking(move || keychain::get(&id))
+                .await
+                .map_err(|e| e.to_string())??;
+            ssh::resolve_params(&cred, secret, params)?
+        }
+        None => params,
     };
     db::task_insert(
         &*state.db()?,
@@ -243,7 +253,9 @@ async fn task_start(
                 "logs": c.logs,
                 "truncated": c.truncated,
             });
-            if matches!(kind, ToolKind::Telnet | ToolKind::Ssh) {
+            // SSH output can show anything printed in a shell (tokens, .env
+            // files), so only the Telnet transcript is kept in history.
+            if kind == ToolKind::Telnet {
                 result["output"] = Value::String(String::from_utf8_lossy(&c.output).into_owned());
             }
             if let Ok(conn) = state.db() {

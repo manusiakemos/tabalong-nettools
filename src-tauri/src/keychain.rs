@@ -63,7 +63,16 @@ fn platform_store() -> keyring_core::Result<Option<std::sync::Arc<keyring_core::
 }
 
 fn entry(id: &str) -> Result<keyring_core::Entry, String> {
-    keyring_core::Entry::new(SERVICE, id).map_err(|e| format!("keychain: {e}"))
+    // iOS: readable only while unlocked, and never in backups or iCloud Keychain.
+    #[cfg(target_os = "ios")]
+    let entry = keyring_core::Entry::new_with_modifiers(
+        SERVICE,
+        id,
+        &std::collections::HashMap::from([("access-policy", "when-unlocked-this-device-only")]),
+    );
+    #[cfg(not(target_os = "ios"))]
+    let entry = keyring_core::Entry::new(SERVICE, id);
+    entry.map_err(|e| format!("keychain: {e}"))
 }
 
 pub fn put(id: &str, secret: &Secret) -> Result<(), String> {

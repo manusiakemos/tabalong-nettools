@@ -154,11 +154,39 @@ async fn shell_and_sftp_round_trip() {
     assert_eq!(listed[0].size, payload.len() as u64);
     assert_eq!(listed[0].kind, "file");
 
-    let mut back = Vec::new();
-    conn.download(&remote, &mut back, &CancellationToken::new(), |_, _| {})
-        .await
-        .unwrap();
-    assert_eq!(back, payload);
+    let local = std::env::temp_dir().join(format!("netkit-download-{}.bin", std::process::id()));
+    let target = local.clone();
+    conn.download(
+        &remote,
+        move || Ok(tokio::fs::File::from_std(std::fs::File::create(&target)?)),
+        &CancellationToken::new(),
+        |_, _| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(&local).unwrap(), payload);
+    let _ = std::fs::remove_file(&local);
+
+    // A missing remote file fails before the local writer is ever opened.
+    let opened = Arc::new(Mutex::new(false));
+    let flag = opened.clone();
+    let missing = netkit::ssh::join_path(&dir, "missing.bin");
+    let err = conn
+        .download(
+            &missing,
+            move || {
+                *flag.lock().unwrap() = true;
+                Ok(Vec::<u8>::new())
+            },
+            &CancellationToken::new(),
+            |_, _| {},
+        )
+        .await;
+    assert!(err.is_err());
+    assert!(
+        !*opened.lock().unwrap(),
+        "local file must not be opened for a missing remote file"
+    );
 
     let renamed = netkit::ssh::join_path(&dir, "renamed.bin");
     conn.rename(&remote, &renamed).await.unwrap();

@@ -71,6 +71,10 @@ export type SshAuthMethod = 'password' | 'key' | 'saved'
  * SSH auth. Secrets (password, privateKey, passphrase) are only sent to the
  * backend; stored tasks keep `{ method, credentialId? }`.
  */
+export function redactSshAuth(auth: SshAuth): SshAuth {
+  return auth.credentialId ? { method: auth.method, credentialId: auth.credentialId } : { method: auth.method }
+}
+
 export interface SshAuth {
   method: SshAuthMethod
   password?: string
@@ -488,7 +492,7 @@ export interface TaskResult<K extends TaskKind = TaskKind> {
   items: ItemMap[K][]
   summary: SummaryMap[K] | null
   error: string | null
-  /** Telnet / SSH: raw session bytes (assumed number[] or text) */
+  /** Telnet only: raw session bytes (number[] or text). SSH output is never stored. */
   output?: number[] | string | null
   /** `log` messages emitted while the task ran */
   logs?: string[] | null
@@ -539,8 +543,9 @@ export interface KnownHost {
   addedAt: number
 }
 
-export const sshHostkeyReply = (taskId: string, accept: boolean, remember: boolean) =>
-  invoke<void>('ssh_hostkey_reply', { taskId, accept, remember })
+/** `fingerprint` must be the one from the `hostKey` event being answered; the backend rejects any other. */
+export const sshHostkeyReply = (taskId: string, fingerprint: string, accept: boolean, remember: boolean) =>
+  invoke<void>('ssh_hostkey_reply', { taskId, fingerprint, accept, remember })
 export const knownHostsList = () => invoke<KnownHost[]>('known_hosts_list')
 export const knownHostDelete = (id: string) => invoke<void>('known_host_delete', { id })
 
