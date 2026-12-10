@@ -33,8 +33,8 @@ sebelum mengajukan.
 
 ### Kata kunci App Store (maks. 100, dipisah koma)
 
-- ID: `ping,traceroute,dns,port scan,whois,telnet,lan,jaringan,ip,server,diagnostik`
-- EN: `ping,traceroute,dns,port scan,whois,telnet,lan,network,ip,server,diagnostic`
+- ID: `ping,traceroute,dns,port scan,whois,telnet,ssh,sftp,lan,jaringan,ip,server,diagnostik`
+- EN: `ping,traceroute,dns,port scan,whois,telnet,ssh,sftp,lan,network,ip,server,diagnostic`
 
 ### Deskripsi lengkap (ID)
 
@@ -48,6 +48,7 @@ ALAT
 • Port Scan: periksa port TCP yang terbuka, dengan preset web, mail, database, dan akses jarak jauh, serta banner layanan.
 • Whois: data pendaftaran domain dan IP, mengikuti rujukan registrar.
 • Telnet: terminal TCP interaktif untuk perangkat jaringan dan uji port.
+• SSH: terminal aman dan transfer berkas SFTP, dengan kredensial tersimpan di keychain sistem.
 • LAN Scan: temukan perangkat aktif di jaringan Wi-Fi atau kantor Anda.
 
 DATA ANDA
@@ -77,6 +78,7 @@ TOOLS
 • Port Scan: find open TCP ports, with web, mail, database and remote-access presets and service banners.
 • Whois: registration data for domains and IP addresses, following registrar referrals.
 • Telnet: an interactive TCP terminal for network devices and port checks.
+• SSH: a secure terminal and SFTP file transfer, with credentials kept in the system keychain.
 • LAN Scan: find active devices on your Wi-Fi or office network.
 
 YOUR DATA
@@ -96,8 +98,8 @@ Open source (MIT): github.com/manusiakemos/tabalong-nettools
 
 ### Promotional text App Store (maks. 170)
 
-- ID: `Ping, Trace Route, DNS, Port Scan, Whois, Telnet, dan LAN Scan dalam satu aplikasi. Gratis, tanpa akun, dan hasilnya tersimpan di perangkat Anda.`
-- EN: `Ping, traceroute, DNS, port scan, whois, telnet and LAN scan in one app. Free, no account, and your results stay on your device.`
+- ID: `Ping, Trace Route, DNS, Port Scan, Whois, Telnet, SSH, dan LAN Scan dalam satu aplikasi. Gratis, tanpa akun, dan hasilnya tersimpan di perangkat Anda.`
+- EN: `Ping, traceroute, DNS, port scan, whois, telnet, SSH and LAN scan in one app. Free, no account, and your results stay on your device.`
 
 ## Kategori dan rating
 

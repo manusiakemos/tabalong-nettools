@@ -105,15 +105,20 @@ ditandatangani.
 
 ### Enkripsi (kepatuhan ekspor)
 
-`ITSAppUsesNonExemptEncryption` diset `true` di `Info.plist`: SSH dan SFTP memakai `russh` dengan
-kriptografi `ring` (AES, ECDH, ML-KEM) yang dibundel di aplikasi, bukan hanya enkripsi bawaan iOS.
-Akibatnya:
+SSH dan SFTP memakai `russh` dengan kriptografi `ring` (AES, ECDH, ML-KEM) yang dibundel di
+aplikasi, bukan hanya enkripsi bawaan iOS. Semuanya algoritme standar, tanpa algoritme buatan sendiri.
 
-- Setiap build baru di App Store Connect berstatus *Missing Compliance* sampai pertanyaan ekspor
-  dijawab (TestFlight > build > *Manage*). Jawaban: algoritme enkripsi standar, sebagai tambahan
-  dari enkripsi bawaan sistem operasi; tidak ada algoritme buatan sendiri.
-- Apple meminta deklarasi enkripsi ANSSI untuk distribusi di Prancis. Sampai deklarasi itu ada,
-  Prancis dikeluarkan dari daftar negara (*Pricing and Availability*).
+- Menurut tabel dokumen ekspor Apple, algoritme standar di luar sistem operasi hanya butuh dokumen
+  di App Store Connect berupa deklarasi enkripsi Prancis (ANSSI), dan itu pun hanya bila aplikasi
+  dijual di Prancis. Karena itu Prancis dikeluarkan dari daftar negara (*Pricing and
+  Availability*).
+- Tanpa Prancis tidak ada dokumen yang wajib diunggah, jadi `ITSAppUsesNonExemptEncryption` tetap
+  `false` (Apple: `false` berarti enkripsi yang dikecualikan dari kewajiban dokumen, termasuk
+  pustaka pihak ketiga). Nilai `true` tanpa `ITSEncryptionExportComplianceCode` ditolak saat unggah
+  dengan galat 90592.
+- Bila Prancis mau dibuka: unggah deklarasi ANSSI di App Store Connect, tunggu kode dari Apple,
+  lalu set `true` dan tambahkan `ITSEncryptionExportComplianceCode` di `project.yml` dan
+  `Info.plist`.
 - Ekspor dari AS dengan enkripsi standar memakai pengecualian *mass market* (EAR 740.17(b)(1)),
   yang mewajibkan laporan *self-classification* tahunan ke BIS paling lambat 1 Februari.
 
