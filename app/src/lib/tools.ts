@@ -1,5 +1,5 @@
 import type { Component } from 'vue'
-import { Activity, FileSearch, Gauge, Globe, History, Network, Radar, Route, Server, Settings, SquareTerminal } from 'lucide-vue-next'
+import { Activity, FileSearch, Gauge, Globe, History, KeyRound, Network, Radar, Route, Server, Settings, SquareTerminal } from 'lucide-vue-next'
 import type { TaskKind } from './ipc'
 import { isDesktop } from './platform'
 
@@ -22,6 +22,7 @@ const ALL_TOOLS: ToolMeta[] = [
   { kind: 'portscan', route: 'portscan', path: '/portscan', icon: Radar, usesPort: true },
   { kind: 'whois', route: 'whois', path: '/whois', icon: FileSearch },
   { kind: 'telnet', route: 'telnet', path: '/telnet', icon: SquareTerminal, usesPort: true },
+  { kind: 'ssh', route: 'ssh', path: '/ssh', icon: KeyRound, usesPort: true },
   { kind: 'lanscan', route: 'lanscan', path: '/lanscan', icon: Network },
   { kind: 'httpbench', route: 'httpbench', path: '/httpbench', icon: Gauge, usesPort: true, desktopOnly: true },
 ]

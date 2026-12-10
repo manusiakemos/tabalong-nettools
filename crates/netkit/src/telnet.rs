@@ -91,6 +91,20 @@ impl Parser {
         }
     }
 
+    /// Records a new terminal size; returns the NAWS update to send when the
+    /// server asked for window size reports.
+    pub fn resize(&mut self, cols: u16, rows: u16) -> Option<Vec<u8>> {
+        self.cols = cols.max(20);
+        self.rows = rows.max(5);
+        if self.answered.contains(&(WILL, OPT_NAWS)) {
+            let mut out = Vec::new();
+            self.naws(&mut out);
+            Some(out)
+        } else {
+            None
+        }
+    }
+
     fn naws(&self, out: &mut Vec<u8>) {
         let [c1, c2] = self.cols.to_be_bytes();
         let [r1, r2] = self.rows.to_be_bytes();
@@ -199,7 +213,12 @@ async fn write_bounded(writer: &mut tokio::net::tcp::OwnedWriteHalf, data: &[u8]
     }
 }
 
-pub async fn run(p: TelnetParams, ctx: &Ctx, mut input: mpsc::Receiver<Vec<u8>>) -> Result<TelnetSummary> {
+pub async fn run(
+    p: TelnetParams,
+    ctx: &Ctx,
+    mut input: mpsc::Receiver<Vec<u8>>,
+    mut resize: mpsc::Receiver<(u16, u16)>,
+) -> Result<TelnetSummary> {
     let ip = util::resolve_host(&p.host, &ctx.cancel).await?;
     if p.port == 0 {
         return Err(Error::InvalidParams("port must be 1-65535".into()));
@@ -240,6 +259,12 @@ pub async fn run(p: TelnetParams, ctx: &Ctx, mut input: mpsc::Receiver<Vec<u8>>)
                     ctx.output(data);
                 }
             }
+            Some((cols, rows)) = resize.recv() => {
+                if let Some(update) = parser.resize(cols, rows)
+                    && !write_bounded(&mut writer, &update, ctx).await? {
+                        break;
+                    }
+            }
             msg = input.recv() => {
                 let Some(bytes) = msg else { break };
                 let encoded = encode_input(&bytes);
@@ -269,6 +294,17 @@ mod tests {
         // Same request again is not answered twice (no negotiation loops).
         let (_, replies) = p.feed(&[IAC, WILL, OPT_ECHO]);
         assert!(replies.is_empty());
+    }
+
+    #[test]
+    fn resize_sends_naws_only_after_negotiation() {
+        let mut p = Parser::new(80, 24);
+        assert_eq!(p.resize(100, 40), None);
+        p.feed(&[IAC, DO, OPT_NAWS]);
+        assert_eq!(
+            p.resize(120, 50).unwrap(),
+            vec![IAC, SB, OPT_NAWS, 0, 120, 0, 50, IAC, SE]
+        );
     }
 
     #[test]
@@ -317,7 +353,8 @@ mod tests {
             port,
             ..Default::default()
         };
-        let handle = tokio::spawn(async move { run(p, &ctx, rx).await });
+        let (_resize_tx, resize_rx) = mpsc::channel(4);
+        let handle = tokio::spawn(async move { run(p, &ctx, rx, resize_rx).await });
         tokio::time::sleep(Duration::from_millis(200)).await;
         tx.send(b"ping\r".to_vec()).await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;

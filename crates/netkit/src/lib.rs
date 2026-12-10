@@ -14,6 +14,7 @@ pub mod netinfo;
 pub mod ping;
 pub mod portscan;
 pub mod services;
+pub mod ssh;
 pub mod telnet;
 pub mod traceroute;
 pub mod util;
@@ -67,6 +68,19 @@ pub enum TaskEvent {
     },
     Output {
         data: Vec<u8>,
+    },
+    /// SSH: the host key needs the user's decision (`status` is `new` or `changed`).
+    HostKey {
+        host: String,
+        port: u16,
+        algorithm: String,
+        fingerprint: String,
+        status: String,
+        known_fingerprint: Option<String>,
+    },
+    /// SSH: logged in and the shell is open; SFTP can be used.
+    Connected {
+        server_version: Option<String>,
     },
     Finished {
         status: TaskStatus,
@@ -146,6 +160,7 @@ pub enum ToolKind {
     Portscan,
     Whois,
     Telnet,
+    Ssh,
     Lanscan,
     Httpbench,
 }
@@ -162,6 +177,7 @@ impl ToolKind {
             ToolKind::Portscan => "portscan",
             ToolKind::Whois => "whois",
             ToolKind::Telnet => "telnet",
+            ToolKind::Ssh => "ssh",
             ToolKind::Lanscan => "lanscan",
             ToolKind::Httpbench => "httpbench",
         }
@@ -176,8 +192,23 @@ fn summary<T: Serialize>(value: T) -> Result<Value> {
     serde_json::to_value(value).map_err(|e| Error::Other(e.to_string()))
 }
 
-/// Runs one tool. `input` is only used by Telnet (bytes typed in the terminal).
-pub async fn run_tool(kind: ToolKind, raw: Value, ctx: &Ctx, input: Option<mpsc::Receiver<Vec<u8>>>) -> Result<Value> {
+/// Channels and hooks of an interactive session (Telnet and SSH).
+pub struct Interactive {
+    /// Bytes typed in the terminal.
+    pub input: mpsc::Receiver<Vec<u8>>,
+    /// Terminal size changes (columns, rows).
+    pub resize: mpsc::Receiver<(u16, u16)>,
+    /// Required for SSH: host key trust and a hook that receives the live connection.
+    pub ssh: Option<SshHooks>,
+}
+
+pub struct SshHooks {
+    pub verifier: std::sync::Arc<dyn ssh::HostKeyVerifier>,
+    pub on_connected: Box<dyn FnOnce(std::sync::Arc<ssh::SshConn>) + Send>,
+}
+
+/// Runs one tool. `interactive` is only used by Telnet and SSH.
+pub async fn run_tool(kind: ToolKind, raw: Value, ctx: &Ctx, interactive: Option<Interactive>) -> Result<Value> {
     #[cfg(target_os = "android")]
     if !matches!(kind, ToolKind::Dns | ToolKind::Whois) && util::local_network_blocked() {
         ctx.log(
@@ -192,8 +223,25 @@ pub async fn run_tool(kind: ToolKind, raw: Value, ctx: &Ctx, input: Option<mpsc:
         ToolKind::Portscan => summary(portscan::run(params(raw)?, ctx).await?),
         ToolKind::Whois => summary(whois::run(params(raw)?, ctx).await?),
         ToolKind::Telnet => {
-            let input = input.ok_or_else(|| Error::Other("telnet needs an input channel".into()))?;
-            summary(telnet::run(params(raw)?, ctx, input).await?)
+            let io = interactive.ok_or_else(|| Error::Other("telnet needs an input channel".into()))?;
+            summary(telnet::run(params(raw)?, ctx, io.input, io.resize).await?)
+        }
+        ToolKind::Ssh => {
+            let io = interactive.ok_or_else(|| Error::Other("ssh needs an input channel".into()))?;
+            let hooks = io
+                .ssh
+                .ok_or_else(|| Error::Other("ssh needs a host key verifier".into()))?;
+            summary(
+                ssh::run(
+                    params(raw)?,
+                    ctx,
+                    io.input,
+                    io.resize,
+                    hooks.verifier,
+                    hooks.on_connected,
+                )
+                .await?,
+            )
         }
         ToolKind::Lanscan => summary(lanscan::run(params(raw)?, ctx).await?),
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -207,8 +255,8 @@ pub async fn run_tool(kind: ToolKind, raw: Value, ctx: &Ctx, input: Option<mpsc:
 }
 
 /// Runs a tool and turns its outcome into the final event.
-pub async fn run_to_finish(kind: ToolKind, raw: Value, ctx: &Ctx, input: Option<mpsc::Receiver<Vec<u8>>>) -> TaskEvent {
-    match run_tool(kind, raw, ctx, input).await {
+pub async fn run_to_finish(kind: ToolKind, raw: Value, ctx: &Ctx, interactive: Option<Interactive>) -> TaskEvent {
+    match run_tool(kind, raw, ctx, interactive).await {
         Ok(summary) => TaskEvent::Finished {
             status: if ctx.is_cancelled() {
                 TaskStatus::Cancelled

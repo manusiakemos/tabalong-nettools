@@ -19,6 +19,7 @@ import type {
   SummaryMap,
   TaskKind,
   TaskStatus,
+  SshSummary,
   TelnetSummary,
   TracerouteItem,
   TracerouteSummary,
@@ -190,6 +191,27 @@ function buildToolReport(input: ReportInput): Report {
         ...base,
         summary: s
           ? [
+              [t('telnet.bytesIn'), String(s.bytesIn)],
+              [t('telnet.bytesOut'), String(s.bytesOut)],
+              [t('telnet.duration'), fmtDuration(s.durationMs)],
+            ]
+          : [],
+        columns: [],
+        rows: [],
+        text: input.text,
+      }
+    }
+    case 'ssh': {
+      const s = input.summary as SshSummary | null
+      return {
+        ...base,
+        summary: s
+          ? [
+              [t('ssh.server'), `${s.ip}:${s.port}`],
+              [t('ssh.username'), s.username],
+              [t('ssh.authMethod'), t(`ssh.auth.${s.authMethod}`)],
+              [t('ssh.hostKey'), s.hostKeyFingerprint],
+              [t('ssh.serverVersion'), s.serverVersion || '-'],
               [t('telnet.bytesIn'), String(s.bytesIn)],
               [t('telnet.bytesOut'), String(s.bytesOut)],
               [t('telnet.duration'), fmtDuration(s.durationMs)],

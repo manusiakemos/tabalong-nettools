@@ -95,3 +95,25 @@ export async function shareText(title: string, text: string): Promise<'shared' |
   await copyText(text)
   return 'copied'
 }
+
+/**
+ * Pick a private key file and return its text, or null if cancelled.
+ * No extension filter: keys are usually named `id_ed25519`, `id_rsa`, ...
+ */
+export async function pickKeyFile(): Promise<string | null> {
+  if (!isTauri()) {
+    return new Promise((resolve) => {
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.onchange = async () => {
+        const f = input.files?.[0]
+        resolve(f ? await f.text() : null)
+      }
+      input.oncancel = () => resolve(null)
+      input.click()
+    })
+  }
+  const picked = await open({ multiple: false, directory: false })
+  if (!picked) return null
+  return readTextFile(String(picked))
+}

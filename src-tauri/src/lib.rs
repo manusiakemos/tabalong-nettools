@@ -1,4 +1,6 @@
 mod db;
+mod keychain;
+mod ssh;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -21,11 +23,13 @@ struct Running {
     kind: ToolKind,
     cancel: CancellationToken,
     input: Option<mpsc::Sender<Vec<u8>>>,
+    resize: Option<mpsc::Sender<(u16, u16)>>,
 }
 
 struct AppState {
     db: Mutex<Connection>,
     tasks: Mutex<HashMap<String, Running>>,
+    ssh: ssh::SshState,
 }
 
 impl AppState {
@@ -134,10 +138,27 @@ async fn task_start(
     }
     let id = uuid::Uuid::new_v4().to_string();
     let started_at = db::now_ms();
-    let (stored_target, stored_params) = if kind == ToolKind::Httpbench {
-        (strip_userinfo(target.trim()), redact_httpbench(&params))
+    let (stored_target, stored_params) = match kind {
+        ToolKind::Httpbench => (strip_userinfo(target.trim()), redact_httpbench(&params)),
+        ToolKind::Ssh => (target.trim().to_string(), ssh::redact_params(&params)),
+        _ => (target.trim().to_string(), params.clone()),
+    };
+    // Saved SSH credentials are read from the keychain only now, and only the
+    // running task ever holds the secret.
+    let saved = if kind == ToolKind::Ssh {
+        ssh::saved_credential(&*state.db()?, &params)?
     } else {
-        (target.trim().to_string(), params.clone())
+        None
+    };
+    let params = match saved {
+        Some(cred) => {
+            let id = cred.id.clone();
+            let secret = tauri::async_runtime::spawn_blocking(move || keychain::get(&id))
+                .await
+                .map_err(|e| e.to_string())??;
+            ssh::resolve_params(&cred, secret, params)?
+        }
+        None => params,
     };
     db::task_insert(
         &*state.db()?,
@@ -149,11 +170,21 @@ async fn task_start(
     )?;
 
     let cancel = CancellationToken::new();
-    let (input_tx, input_rx) = if kind == ToolKind::Telnet {
+    let interactive_kind = matches!(kind, ToolKind::Telnet | ToolKind::Ssh);
+    let (input_tx, resize_tx, io) = if interactive_kind {
         let (tx, rx) = mpsc::channel(256);
-        (Some(tx), Some(rx))
+        let (rtx, rrx) = mpsc::channel(8);
+        (
+            Some(tx),
+            Some(rtx),
+            Some(netkit::Interactive {
+                input: rx,
+                resize: rrx,
+                ssh: None,
+            }),
+        )
     } else {
-        (None, None)
+        (None, None, None)
     };
     state.tasks().insert(
         id.clone(),
@@ -161,6 +192,7 @@ async fn task_start(
             kind,
             cancel: cancel.clone(),
             input: input_tx,
+            resize: resize_tx,
         },
     );
 
@@ -174,6 +206,21 @@ async fn task_start(
         let _ = channel.send(event);
     });
     let _ = on_event.send(TaskEvent::Started { task_id: id.clone() });
+    let io = io.map(|mut io| {
+        if kind == ToolKind::Ssh {
+            let hook_app = app.clone();
+            let hook_id = id.clone();
+            io.ssh = Some(netkit::SshHooks {
+                verifier: Arc::new(ssh::Verifier {
+                    app: app.clone(),
+                    task_id: id.clone(),
+                    ctx: ctx.clone(),
+                }),
+                on_connected: Box::new(move |conn| hook_app.state::<AppState>().ssh.register(&hook_id, conn)),
+            });
+        }
+        io
+    });
 
     let task_id = id.clone();
     tauri::async_runtime::spawn(async move {
@@ -181,8 +228,7 @@ async fn task_start(
         // Run the tool in its own task so a panic still produces a final event
         // and the registry entry and history row are always cleaned up.
         let tool_ctx = ctx.clone();
-        let tool =
-            tauri::async_runtime::spawn(async move { netkit::run_to_finish(kind, params, &tool_ctx, input_rx).await });
+        let tool = tauri::async_runtime::spawn(async move { netkit::run_to_finish(kind, params, &tool_ctx, io).await });
         let finished = match tool.await {
             Ok(event) => event,
             Err(e) => TaskEvent::Finished {
@@ -194,6 +240,7 @@ async fn task_start(
         let duration = clock.elapsed().as_millis() as i64;
         let state = app.state::<AppState>();
         state.tasks().remove(&task_id);
+        state.ssh.forget(&task_id);
         if let TaskEvent::Finished { status, summary, error } = &finished {
             let c = collector
                 .lock()
@@ -206,6 +253,8 @@ async fn task_start(
                 "logs": c.logs,
                 "truncated": c.truncated,
             });
+            // SSH output can show anything printed in a shell (tokens, .env
+            // files), so only the Telnet transcript is kept in history.
             if kind == ToolKind::Telnet {
                 result["output"] = Value::String(String::from_utf8_lossy(&c.output).into_owned());
             }
@@ -235,6 +284,16 @@ async fn task_input(state: State<'_, AppState>, task_id: String, data: Vec<u8>) 
         .and_then(|t| t.input.clone())
         .ok_or_else(|| "session is not running".to_string())?;
     sender.send(data).await.map_err(|_| "session closed".to_string())
+}
+
+#[tauri::command]
+async fn task_resize(state: State<'_, AppState>, task_id: String, cols: u16, rows: u16) -> Result<(), String> {
+    let sender = state.tasks().get(&task_id).and_then(|t| t.resize.clone());
+    if let Some(sender) = sender {
+        // A full queue only drops an intermediate size; the next resize catches up.
+        let _ = sender.try_send((cols, rows));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -357,9 +416,11 @@ pub fn run() {
             let _ = db::apply_retention(&conn);
             #[cfg(target_os = "ios")]
             disable_ios_inset_adjustment(app);
+            let keychain = keychain::init();
             app.manage(AppState {
                 db: Mutex::new(conn),
                 tasks: Mutex::new(HashMap::new()),
+                ssh: ssh::SshState::new(keychain),
             });
             Ok(())
         })
@@ -367,6 +428,7 @@ pub fn run() {
             task_start,
             task_cancel,
             task_input,
+            task_resize,
             net_info,
             servers_list,
             server_save,
@@ -379,6 +441,21 @@ pub fn run() {
             tasks_clear,
             settings_get,
             setting_set,
+            ssh::ssh_hostkey_reply,
+            ssh::known_hosts_list,
+            ssh::known_host_delete,
+            ssh::keychain_available,
+            ssh::ssh_credentials_list,
+            ssh::ssh_credential_save,
+            ssh::ssh_credential_delete,
+            ssh::sftp_home,
+            ssh::sftp_list,
+            ssh::sftp_mkdir,
+            ssh::sftp_rename,
+            ssh::sftp_remove,
+            ssh::sftp_download,
+            ssh::sftp_upload,
+            ssh::sftp_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tabalong NetTools");

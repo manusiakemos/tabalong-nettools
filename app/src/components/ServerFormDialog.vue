@@ -4,12 +4,14 @@ import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { NativeSelect } from '@/components/ui/native-select'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import Field from './Field.vue'
 import type { Server } from '@/lib/ipc'
 import { errorMessage } from '@/lib/format'
 import { useServersStore } from '@/stores/servers'
 import { useUiStore } from '@/stores/ui'
+import { useSshStore } from '@/stores/ssh'
 
 const open = defineModel<boolean>('open', { default: false })
 const props = defineProps<{ server: Server }>()
@@ -18,8 +20,18 @@ const emit = defineEmits<{ saved: [server: Server] }>()
 const { t } = useI18n()
 const servers = useServersStore()
 const ui = useUiStore()
+const ssh = useSshStore()
 
-const form = reactive({ name: '', host: '', port: '' as string | number, group: '', tags: '', notes: '' })
+const form = reactive({
+  name: '',
+  host: '',
+  port: '' as string | number,
+  group: '',
+  tags: '',
+  notes: '',
+  sshUser: '',
+  sshCredentialId: '',
+})
 const error = ref<string | null>(null)
 const saving = ref(false)
 
@@ -32,7 +44,10 @@ watch(open, (o) => {
   form.group = s.group
   form.tags = s.tags.join(', ')
   form.notes = s.notes
+  form.sshUser = s.sshUser ?? ''
+  form.sshCredentialId = s.sshCredentialId ?? ''
   error.value = null
+  void ssh.loadCredentials()
   if (!servers.list.length) void servers.load()
 })
 
@@ -62,6 +77,8 @@ async function submit() {
         .map((x) => x.trim())
         .filter(Boolean),
       notes: form.notes.trim(),
+      sshUser: form.sshUser.trim() || null,
+      sshCredentialId: form.sshCredentialId || null,
       sortOrder: props.server.id ? props.server.sortOrder : servers.list.length,
     })
     ui.toast(t('servers.saved'), 'success')
@@ -109,6 +126,30 @@ async function submit() {
         </Field>
         <Field :label="t('servers.tags')" for="sv-tags" :hint="t('servers.tagsHint')" class="medium:col-span-3">
           <Input id="sv-tags" v-model="form.tags" autocapitalize="off" />
+        </Field>
+        <Field :label="`${t('servers.sshUser')} (${t('common.optional')})`" for="sv-sshuser" class="medium:col-span-3">
+          <Input
+            id="sv-sshuser"
+            v-model="form.sshUser"
+            class="font-mono"
+            :placeholder="t('ssh.usernamePlaceholder')"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+          />
+        </Field>
+        <Field :label="t('servers.sshCredential')" for="sv-sshcred" class="medium:col-span-3">
+          <NativeSelect id="sv-sshcred" v-model="form.sshCredentialId">
+            <option value="">{{ t('servers.sshCredentialNone') }}</option>
+            <option v-for="c in ssh.credentials" :key="c.id" :value="c.id">{{ c.label }} ({{ c.username }})</option>
+            <!-- keep a credential that is no longer listed selectable, so saving does not drop it silently -->
+            <option
+              v-if="form.sshCredentialId && !ssh.credentials.some((c) => c.id === form.sshCredentialId)"
+              :value="form.sshCredentialId"
+            >
+              {{ form.sshCredentialId }}
+            </option>
+          </NativeSelect>
         </Field>
         <Field :label="t('servers.notes')" for="sv-notes" class="medium:col-span-6">
           <Textarea id="sv-notes" v-model="form.notes" rows="3" />

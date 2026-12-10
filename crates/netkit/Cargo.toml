@@ -17,6 +17,8 @@ mdns-sd = "0.22"
 if-addrs = "0.16"
 dns-lookup = "4"
 futures = "0.3"
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+russh-sftp = "4"
 
 # HTTP Benchmark is desktop only.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
@@ -36,4 +38,5 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["test-util"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+tokio = { workspace = true, features = ["test-util", "fs"] }

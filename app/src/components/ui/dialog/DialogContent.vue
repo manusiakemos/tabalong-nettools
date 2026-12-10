@@ -9,6 +9,7 @@ const props = withDefaults(
   defineProps<{ class?: HTMLAttributes['class']; showClose?: boolean; dismissable?: boolean }>(),
   { showClose: true, dismissable: true },
 )
+const emit = defineEmits<{ openAutoFocus: [e: Event] }>()
 const { t } = useI18n()
 
 function block(e: Event) {
@@ -33,6 +34,7 @@ function block(e: Event) {
       "
       @pointer-down-outside="block"
       @escape-key-down="block"
+      @open-auto-focus="(e: Event) => emit('openAutoFocus', e)"
     >
       <slot />
       <DialogClose

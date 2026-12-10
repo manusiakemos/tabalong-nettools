@@ -7,10 +7,11 @@ Semua nama field JSON memakai camelCase. Tipe TypeScript yang sama ada di `app/s
 ```
 invoke('task_start', { kind, target, params, onEvent: Channel<TaskEvent> }) -> string  // taskId
 invoke('task_cancel', { taskId }) -> void
-invoke('task_input', { taskId, data: number[] }) -> void   // hanya Telnet: byte dari terminal
+invoke('task_input', { taskId, data: number[] }) -> void   // Telnet dan SSH: byte dari terminal
+invoke('task_resize', { taskId, cols, rows }) -> void      // Telnet (NAWS) dan SSH (window-change)
 ```
 
-`kind`: `ping | traceroute | dns | portscan | whois | telnet | lanscan | httpbench` (`httpbench` hanya desktop; di iOS/Android tugas langsung selesai dengan galat). Hanya satu `httpbench` boleh berjalan per aplikasi; `task_start` kedua ditolak. Di Recent Tasks, `params.url` dan `target` disimpan tanpa `user:password@`, dan header `Authorization`, `Proxy-Authorization`, `Cookie`, serta header yang namanya memuat token/secret/api-key/apikey/password dibuang.
+`kind`: `ping | traceroute | dns | portscan | whois | telnet | ssh | lanscan | httpbench` (`httpbench` hanya desktop; di iOS/Android tugas langsung selesai dengan galat). Hanya satu `httpbench` boleh berjalan per aplikasi; `task_start` kedua ditolak. Di Recent Tasks, `params.url` dan `target` disimpan tanpa `user:password@`, dan header `Authorization`, `Proxy-Authorization`, `Cookie`, serta header yang namanya memuat token/secret/api-key/apikey/password dibuang.
 `target`: teks bebas untuk Recent Tasks (biasanya host).
 
 ### TaskEvent (`type` sebagai tag)
@@ -21,7 +22,9 @@ invoke('task_input', { taskId, data: number[] }) -> void   // hanya Telnet: byte
 | `item` | `data` | satu hasil bertahap, bentuknya per alat (lihat bawah) |
 | `progress` | `done`, `total`, `etaMs` (nullable) | progres (Port Scan, LAN Scan) |
 | `log` | `message` | pesan info (mis. "ICMP ditolak, beralih ke TCP ping") |
-| `output` | `data: number[]` | byte mentah dari server Telnet |
+| `output` | `data: number[]` | byte mentah dari server Telnet atau shell SSH |
+| `hostKey` | `host, port, algorithm, fingerprint` (`SHA256:...`), `status: new/changed`, `knownFingerprint` (nullable, hanya `changed`) | SSH: host key belum dikenal atau berubah; koneksi menunggu `ssh_hostkey_reply` (batas 120 detik, lalu ditolak) |
+| `connected` | `serverVersion` (nullable) | SSH: login berhasil, shell terbuka; SFTP sudah bisa dipakai |
 | `finished` | `status: ok/cancelled/error`, `summary` (nullable), `error` (nullable) | tugas selesai |
 
 ### Parameter, item, dan ringkasan per alat
@@ -34,6 +37,7 @@ invoke('task_input', { taskId, data: number[] }) -> void   // hanya Telnet: byte
 | portscan | `host, ports ("22,80,8000-8100" atau preset web/mail/database/remote/common), timeoutMs, concurrency, grabBanner` | `port, state: open/closed/filtered, service?, banner?, rttMs?` (di atas 1024 port hanya port terbuka yang dikirim) | `ip, scanned, open, closed, filtered, openPorts, elapsedMs` |
 | whois | `query` | `server, text` (satu per server yang ditanya) | `registrar?, created?, updated?, expires?, nameServers[], servers[]` |
 | telnet | `host, port, timeoutMs, cols, rows` | (tidak ada; pakai event `output`) | `bytesIn, bytesOut, durationMs` |
+| ssh | `host, port (22), username, auth: { method: password/key/saved, password?, privateKey? (teks OpenSSH/PEM), passphrase?, credentialId? }, timeoutMs, cols, rows, keepaliveSec (0 = mati)` | (tidak ada; pakai event `output`) | `ip, port, username, authMethod, hostKeyFingerprint, serverVersion?, bytesIn, bytesOut, durationMs` |
 | lanscan | `cidr? (kosong = otomatis), timeoutMs, concurrency, mdns` | `ip, hostname?, mac?, rttMs?, sources: string[], services: string[], isSelf` (upsert per `ip`: host yang sama bisa dikirim ulang saat nama, MAC, atau layanan mDNS diketahui) | `subnet, scanned, found, elapsedMs` |
 | httpbench | `url, method, headers (satu "Nama: nilai" per baris), body, connections (1-64), durationSec (1-30), timeoutMs, insecure` - di luar batas ditolak dengan galat `invalid parameters` | satu per detik (yang terakhir bisa lebih pendek): `t, rps, requests, errors, p50Ms?, p99Ms?`; juga event `progress` (`done`/`total` dalam ms) | `url, ip, connections, durationMs, requests, rps, bodyBytes, bytesPerSec, latency: { avgMs, stdevMs, maxMs, p50Ms, p75Ms, p90Ms, p99Ms } \| null, statusCodes: { code, count }[], non2xx, errors: { connect, timeout, read, total }` |
 
@@ -62,3 +66,49 @@ Kunci pengaturan: `theme` (system/light/dark), `locale` (id/en), `dnsResolver`, 
 ## Bendera negara IP
 
 Dijalankan di UI (`app/src/lib/geo.ts`), bukan di Rust: `GET https://api.country.is/<ip>`. Hanya IP publik yang dikirim; IP privat, loopback, link-local, CGNAT, dan multicast tidak pernah dikirim. Mati bila `ipFlags` = `0`.
+
+## SSH dan SFTP
+
+Satu koneksi SSH dipakai bersama oleh terminal dan SFTP: SFTP dibuka di atas tugas `ssh` yang sedang berjalan (`taskId`) setelah event `connected`, jadi login dan konfirmasi host key cukup sekali. Saat tugas berakhir, semua operasi SFTP-nya ikut dibatalkan.
+
+**Rahasia tidak pernah disimpan di SQLite.** Sebelum masuk Recent Tasks, `params.auth` disederhanakan menjadi `{ method, credentialId? }`; `password`, `privateKey`, dan `passphrase` dibuang. Keluaran terminal SSH juga tidak disimpan (bisa memuat token atau isi berkas rahasia), jadi `result.output` hanya ada untuk Telnet. Rahasia yang disimpan pengguna ada di keychain OS (Keychain di macOS/iOS, Credential Manager di Windows, Keystore di Android) di bawah layanan `id.go.tabalongkab.nettools.ssh`, akun = `credentialId`. SQLite hanya menyimpan metadatanya.
+
+### Host key
+
+```
+invoke('ssh_hostkey_reply', { taskId, fingerprint, accept: boolean, remember: boolean }) -> void   // fingerprint = yang ditampilkan; jawaban untuk kunci lain ditolak
+invoke('known_hosts_list') -> KnownHost[]
+invoke('known_host_delete', { id }) -> void
+```
+
+`KnownHost`: `id, host, port, algorithm, fingerprint, addedAt (ms epoch)`. Host key yang cocok dengan yang tersimpan diterima tanpa bertanya. Host key berbeda dari yang tersimpan selalu memunculkan `hostKey` dengan `status: changed`; `remember` lalu mengganti yang lama.
+
+### Kredensial tersimpan
+
+```
+invoke('keychain_available') -> boolean               // false: UI menyembunyikan "simpan kredensial"
+invoke('ssh_credentials_list') -> SshCredential[]
+invoke('ssh_credential_save', { credential, secret }) -> SshCredential   // id kosong = baru; secret null = rahasia lama tetap
+invoke('ssh_credential_delete', { id }) -> void      // hapus metadata dan rahasia di keychain
+```
+
+`SshCredential`: `id, label, username, kind: password/key, keyType? (mis. "ssh-ed25519"), keyFingerprint?, createdAt`.
+`secret`: `{ password }` untuk `kind: password`, `{ privateKey, passphrase? }` untuk `kind: key`. Kunci divalidasi saat disimpan (dibuka dengan passphrase-nya); `keyType`/`keyFingerprint` diambil dari kunci itu.
+`Server` mendapat field opsional `sshUser?` dan `sshCredentialId?` untuk membuka SSH langsung dari Daftar Server.
+
+### SFTP
+
+```
+invoke('sftp_home', { taskId }) -> string                                   // direktori awal (realpath ".")
+invoke('sftp_list', { taskId, path }) -> SftpEntry[]
+invoke('sftp_mkdir', { taskId, path }) -> void
+invoke('sftp_rename', { taskId, from, to }) -> void
+invoke('sftp_remove', { taskId, path, isDir }) -> void                       // direktori harus kosong
+invoke('sftp_download', { taskId, remotePath, localPath, onProgress: Channel<Transfer> }) -> string   // transferId
+invoke('sftp_upload', { taskId, localPath, remotePath, onProgress: Channel<Transfer> }) -> string
+invoke('sftp_cancel', { transferId }) -> void
+```
+
+`SftpEntry`: `name, path, kind: file/dir/symlink/other, size, modified (ms epoch, nullable), permissions (mis. "rwxr-xr-x")`. Urutan: direktori dulu, lalu nama.
+`Transfer` (event `type`): `progress { transferId, done, total }` (paling sering tiap 100 ms), `finished { transferId, status: ok/cancelled/error, error? }`.
+`localPath` berasal dari dialog simpan/buka; di Android dan iOS bisa berupa URI konten, yang dibuka lewat plugin fs.

@@ -19,9 +19,17 @@ const { compact } = useWindowClass()
 const tools = computed(() => TOOLS.filter((x) => x.kind !== 'lanscan'))
 
 function go(route: string, usesPort?: boolean) {
-  if (!props.server) return
-  const query: Record<string, string> = { host: props.server.host }
-  if (usesPort && props.server.port) query.port = String(props.server.port)
+  const s = props.server
+  if (!s) return
+  const query: Record<string, string> = { host: s.host }
+  if (route === 'ssh') {
+    // A server's port usually belongs to its main service (web, mail...);
+    // only use it for SSH when the entry is set up for SSH.
+    const sshEntry = !!(s.sshUser || s.sshCredentialId)
+    if (sshEntry && s.port) query.port = String(s.port)
+    if (s.sshUser) query.user = s.sshUser
+    if (s.sshCredentialId) query.credentialId = s.sshCredentialId
+  } else if (usesPort && s.port) query.port = String(s.port)
   open.value = false
   void router.push({ name: route, query })
 }
