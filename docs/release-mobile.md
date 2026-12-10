@@ -103,9 +103,29 @@ ditandatangani.
 6. **Multicast (opsional).** mDNS di LAN Scan butuh entitlement `com.apple.developer.networking.multicast`,
    yang harus diminta ke Apple. Tanpa itu LAN Scan tetap berjalan, hanya tanpa nama layanan mDNS.
 
-`ITSAppUsesNonExemptEncryption` diset `false` di `Info.plist`: aplikasi hanya memakai HTTPS/TLS standar
-(lewat WebView dan pustaka TLS bawaan), tanpa enkripsi buatan sendiri, sehingga termasuk pengecualian
-dan tidak perlu dokumen ekspor enkripsi.
+### Enkripsi (kepatuhan ekspor)
+
+`ITSAppUsesNonExemptEncryption` diset `true` di `Info.plist`: SSH dan SFTP memakai `russh` dengan
+kriptografi `ring` (AES, ECDH, ML-KEM) yang dibundel di aplikasi, bukan hanya enkripsi bawaan iOS.
+Akibatnya:
+
+- Setiap build baru di App Store Connect berstatus *Missing Compliance* sampai pertanyaan ekspor
+  dijawab (TestFlight > build > *Manage*). Jawaban: algoritme enkripsi standar, sebagai tambahan
+  dari enkripsi bawaan sistem operasi; tidak ada algoritme buatan sendiri.
+- Apple meminta deklarasi enkripsi ANSSI untuk distribusi di Prancis. Sampai deklarasi itu ada,
+  Prancis dikeluarkan dari daftar negara (*Pricing and Availability*).
+- Ekspor dari AS dengan enkripsi standar memakai pengecualian *mass market* (EAR 740.17(b)(1)),
+  yang mewajibkan laporan *self-classification* tahunan ke BIS paling lambat 1 Februari.
+
+## Penyiapan yang sudah dilakukan
+
+Tim Apple `Q5Q5KKYWU7` (akun Mahryan Rakhmatullah). App ID, sertifikat *Apple Distribution*
+(berlaku sampai 2027-12-10), profile *Tabalong NetTools App Store*, record App Store Connect
+(Apple ID 6845354638), dan API key CI *Tabalong NetTools CI* (role Developer) sudah dibuat, dan
+ketujuh secret iOS sudah terpasang. Sertifikat dan profile harus diperbarui sebelum 2027-12-10.
+
+Build IPA dijalankan tanpa variabel `APPLE_API_*`: tauri-cli meminta `APPLE_API_KEY_PATH` begitu
+`APPLE_API_KEY` ada. Tanda tangan tetap manual; API key hanya dipakai untuk unggah ke TestFlight.
 
 ## Setelah unggah
 

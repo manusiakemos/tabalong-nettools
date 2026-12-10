@@ -441,7 +441,7 @@ export default {
     openServers: 'Buka Daftar Server',
     about: 'Tentang',
     version: 'Versi {v}',
-    aboutBody: 'Alat diagnostik jaringan untuk publik dari Diskominfo Kabupaten Tabalong. Gratis, tanpa akun.',
+    aboutBody: 'Alat diagnostik jaringan untuk publik. Gratis, tanpa akun.',
     privacy: 'Privasi',
     privacyBody:
       'Semua hasil tugas, daftar server, dan pengaturan disimpan hanya di perangkat ini. Aplikasi tidak memakai telemetri atau analitik. Satu-satunya permintaan keluar selain alat jaringan itu sendiri adalah pencarian negara IP yang opsional: alamat IP publik pada hasil dikirim ke api.country.is untuk menampilkan benderanya. IP lokal tidak pernah dikirim, dan fitur ini bisa dimatikan di bagian Jaringan. Di desktop, aplikasi juga memeriksa versi baru ke halaman rilis GitHub (bisa dimatikan di bagian Tentang); tidak ada data Anda yang ikut dikirim. Kata sandi dan kunci privat SSH yang Anda simpan masuk ke keychain sistem, tidak pernah ke database aplikasi. Penyimpanan lokal lainnya di versi ini tidak dienkripsi oleh aplikasi; perlindungannya mengikuti enkripsi bawaan sistem operasi.',

@@ -354,7 +354,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = id.go.tabalongkab.nettools;
 				PRODUCT_NAME = "Tabalong NetTools";
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALID_ARCHS = arm64;
 			};
 			name = debug;
@@ -448,7 +448,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = id.go.tabalongkab.nettools;
 				PRODUCT_NAME = "Tabalong NetTools";
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALID_ARCHS = arm64;
 			};
 			name = release;

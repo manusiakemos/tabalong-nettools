@@ -175,10 +175,15 @@ jobs:
           bun install --frozen-lockfile
           cd app && bun install --frozen-lockfile
       # CFBundleVersion must grow with every upload; the run number does.
+      # Signing is manual (IOS_CERTIFICATE + IOS_MOBILE_PROVISION). The App Store
+      # Connect key is only for the upload: when tauri-cli sees APPLE_API_KEY it
+      # also wants APPLE_API_KEY_PATH and switches to provisioning updates, so
+      # the build runs without it.
       - name: Build IPA
         if: steps.ready.outputs.sign == 'true'
         run: |
-          bun tauri ios build --export-method app-store-connect --ci \
+          env -u APPLE_API_KEY -u APPLE_API_ISSUER -u APPLE_API_KEY_P8 \
+            bun tauri ios build --export-method app-store-connect --ci \
             --config "{\"bundle\":{\"iOS\":{\"bundleVersion\":\"${GITHUB_RUN_NUMBER}\"}}}"
       - name: Collect IPA
         if: steps.ready.outputs.sign == 'true'

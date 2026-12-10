@@ -148,12 +148,11 @@ To try it: open Ping, enter 1.1.1.1 and tap Start; or open DNS Lookup and look u
 
 ## Sebelum mengajukan
 
-- **Perlu diputuskan: status penerbit.** Aplikasi memakai nama Diskominfo Kabupaten Tabalong, tetapi
-  diterbitkan dari akun pengembang personal. Kedua toko punya aturan untuk aplikasi yang tampak
-  mewakili instansi pemerintah dan bisa meminta bukti kewenangan. Siapkan surat penunjukan atau izin
-  dari Diskominfo untuk pemilik akun, dan nyatakan di deskripsi atau catatan reviewer bahwa aplikasi ini
-  dikembangkan untuk Diskominfo dan diterbitkan atas izinnya. Bila ditolak, pindahkan ke akun organisasi
-  (sudah tercatat sebagai mitigasi di PRD).
-- Tangkapan layar: Play minimal 2 per jenis perangkat; App Store untuk iPhone 6,9" (dan iPad bila iPad
-  didukung). Gambar aplikasi di repo situs (`src/assets/app/`) bisa dipakai sebagai dasar.
+- **Status penerbit (diputuskan):** aplikasi diterbitkan dari akun pengembang personal dan
+  diposisikan sebagai alat independen. Halaman toko, catatan reviewer, dan layar Tentang tidak
+  menyebut instansi pemerintah (pedoman App Store 5.1.1(ix) meminta aplikasi layanan pemerintah
+  diajukan oleh badan hukum). Copyright di App Store Connect: `2026 Mahryan Rakhmatullah`. Bila tetap
+  ditolak karena kewenangan, pindahkan ke akun organisasi (mitigasi di PRD).
+- Tangkapan layar: Play minimal 2 per jenis perangkat; App Store untuk iPhone 6,9" saja (aplikasi iOS
+  hanya untuk iPhone, `TARGETED_DEVICE_FAMILY = 1`; di iPad berjalan dalam mode kompatibilitas). Gambar aplikasi di repo situs (`src/assets/app/`) bisa dipakai sebagai dasar.
 - Ikon 512 x 512 (Play) dan feature graphic 1024 x 500 (Play) dari `app-icon-mobile.svg` (full-bleed; Play menambahkan sudut membulat sendiri).
