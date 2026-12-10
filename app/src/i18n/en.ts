@@ -344,7 +344,7 @@ const en: typeof id = {
     openServers: 'Open My Server List',
     about: 'About',
     version: 'Version {v}',
-    aboutBody: 'Public network diagnostic tools from Diskominfo Kabupaten Tabalong. Free, no account.',
+    aboutBody: 'Public network diagnostic tools. Free, no account.',
     privacy: 'Privacy',
     privacyBody:
       'All task results, saved servers, and settings stay on this device only. The app has no telemetry or analytics. Apart from the network tools themselves, the only outbound request is the optional IP country lookup: public IP addresses in results are sent to api.country.is to show their flag. Local IPs are never sent, and you can turn this off under Network. On desktop the app also checks the GitHub releases page for a new version (you can turn this off under About); none of your data is sent with it. In this version local storage is not encrypted by the app; it relies on the operating system\'s built-in encryption.',
