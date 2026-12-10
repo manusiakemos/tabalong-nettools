@@ -16,7 +16,7 @@ import PortscanResults from '@/components/results/PortscanResults.vue'
 import WhoisResults from '@/components/results/WhoisResults.vue'
 import LanscanResults from '@/components/results/LanscanResults.vue'
 import HttpbenchResults from '@/components/results/HttpbenchResults.vue'
-import { isTauri, taskGet, type TaskRow, type TelnetSummary } from '@/lib/ipc'
+import { isTauri, taskGet, type TaskRow, type SshSummary, type TelnetSummary } from '@/lib/ipc'
 import { buildReport } from '@/lib/report'
 import { errorMessage, fmtDateTime, fmtDuration, stripAnsi } from '@/lib/format'
 import { toolByKind } from '@/lib/tools'
@@ -64,8 +64,22 @@ const outputText = computed(() => {
   return stripAnsi(s)
 })
 const telnetStats = computed(() => {
-  if (row.value?.kind !== 'telnet' || !row.value.result?.summary) return []
-  const s = row.value.result.summary as TelnetSummary
+  const r = row.value
+  if (!r?.result?.summary) return []
+  if (r.kind === 'ssh') {
+    const s = r.result.summary as SshSummary
+    return [
+      { label: t('ssh.server'), value: `${s.ip}:${s.port}`, ip: s.ip },
+      { label: t('ssh.username'), value: s.username },
+      { label: t('ssh.authMethod'), value: t(`ssh.auth.${s.authMethod}`) },
+      { label: t('ssh.hostKey'), value: s.hostKeyFingerprint },
+      { label: t('telnet.bytesIn'), value: String(s.bytesIn) },
+      { label: t('telnet.bytesOut'), value: String(s.bytesOut) },
+      { label: t('telnet.duration'), value: fmtDuration(s.durationMs) },
+    ]
+  }
+  if (r.kind !== 'telnet') return []
+  const s = r.result.summary as TelnetSummary
   return [
     { label: t('telnet.bytesIn'), value: String(s.bytesIn) },
     { label: t('telnet.bytesOut'), value: String(s.bytesOut) },
@@ -75,12 +89,25 @@ const telnetStats = computed(() => {
 
 const storedLogs = computed(() => row.value?.result?.logs ?? [])
 
+/** Nested params (SSH `auth`) shown as `key=value` pairs. Secrets are never stored. */
+const SECRET_KEYS = new Set(['password', 'privateKey', 'passphrase'])
+function paramText(v: unknown): string {
+  if (Array.isArray(v)) return v.join(', ')
+  if (v && typeof v === 'object') {
+    return Object.entries(v as Record<string, unknown>)
+      .filter(([k, x]) => !SECRET_KEYS.has(k) && x !== undefined && x !== null && x !== '')
+      .map(([k, x]) => `${k}=${String(x)}`)
+      .join(', ')
+  }
+  return String(v)
+}
+
 const paramsList = computed(() => {
   const p = row.value?.params as Record<string, unknown> | undefined
   if (!p) return []
   return Object.entries(p)
     .filter(([, v]) => v !== undefined && v !== null && v !== '')
-    .map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : String(v)] as const)
+    .map(([k, v]) => [k, paramText(v)] as const)
 })
 
 const report = () => {
@@ -200,7 +227,7 @@ async function remove() {
       <WhoisResults v-else-if="row.kind === 'whois'" :items="items" :summary="summary" :query="row.target" />
       <LanscanResults v-else-if="row.kind === 'lanscan'" :items="items" :summary="summary" />
       <HttpbenchResults v-else-if="row.kind === 'httpbench'" :items="items" :summary="summary" />
-      <template v-else-if="row.kind === 'telnet'">
+      <template v-else-if="row.kind === 'telnet' || row.kind === 'ssh'">
         <StatGrid v-if="telnetStats.length" :stats="telnetStats" :title="t('task.summary')" />
         <!-- Antigravity `.codebox`: always dark in both themes -->
         <section v-if="outputText" class="overflow-hidden rounded-lg border border-[rgba(var(--grey-50-rgb),.08)] bg-terminal">

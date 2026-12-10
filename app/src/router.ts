@@ -29,6 +29,7 @@ const routes: RouteRecordRaw[] = [
   },
   { path: '/whois', name: 'whois', component: () => import('./views/WhoisView.vue'), meta: { title: 'tools.whois.name', parent: '/' } },
   { path: '/telnet', name: 'telnet', component: () => import('./views/TelnetView.vue'), meta: { title: 'tools.telnet.name', parent: '/' } },
+  { path: '/ssh', name: 'ssh', component: () => import('./views/SshView.vue'), meta: { title: 'tools.ssh.name', parent: '/' } },
   {
     path: '/lanscan',
     name: 'lanscan',

@@ -40,6 +40,8 @@ export interface TaskState<K extends TaskKind = TaskKind> {
   start(target: string, params: ParamsMap[K], extra?: Partial<TaskHandlers<K>>): Promise<void>
   stop(): Promise<void>
   input(data: Uint8Array | number[]): Promise<void>
+  /** Telnet / SSH: report the terminal size (no-op when idle) */
+  resize(cols: number, rows: number): Promise<void>
   reset(): void
 }
 
@@ -115,6 +117,7 @@ export function useTask<K extends TaskKind>(kind: K): TaskState<K> {
     start,
     stop,
     input,
+    resize,
     reset,
   }) as unknown as TaskState<K>
 
@@ -186,6 +189,8 @@ export function useTask<K extends TaskKind>(kind: K): TaskState<K> {
           extra.onLog?.(m)
         },
         onOutput: (b) => extra.onOutput?.(b),
+        onHostKey: (p) => extra.onHostKey?.(p),
+        onConnected: (v) => extra.onConnected?.(v),
         onFinished: (f) => {
           finish(f.status, f.summary, f.error)
           extra.onFinished?.(f)
@@ -206,6 +211,10 @@ export function useTask<K extends TaskKind>(kind: K): TaskState<K> {
       state.stopping = false
       logs.value = [...logs.value, errorMessage(e)]
     }
+  }
+
+  async function resize(cols: number, rows: number) {
+    if (handle && state.running) await handle.resize(cols, rows)
   }
 
   async function input(data: Uint8Array | number[]) {

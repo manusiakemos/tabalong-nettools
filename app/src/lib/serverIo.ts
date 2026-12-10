@@ -6,7 +6,16 @@ const CSV_COLUMNS = ['name', 'host', 'port', 'group', 'tags', 'notes'] as const
 export function serversToJson(list: Server[]): string {
   return (
     JSON.stringify(
-      list.map(({ name, host, port, group, tags, notes }) => ({ name, host, port: port ?? null, group, tags, notes })),
+      // sshCredentialId is local to this device (keychain), so it is not exported.
+      list.map(({ name, host, port, group, tags, notes, sshUser }) => ({
+        name,
+        host,
+        port: port ?? null,
+        group,
+        tags,
+        notes,
+        ...(sshUser ? { sshUser } : {}),
+      })),
       null,
       2,
     ) + '\n'
@@ -40,6 +49,7 @@ function normalize(raw: Record<string, unknown>, index: number): Server | null {
     group: str(raw.group),
     tags,
     notes: str(raw.notes),
+    sshUser: str(raw.sshUser) || null,
     sortOrder: index,
   }
 }

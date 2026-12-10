@@ -53,6 +53,16 @@ jobs:
         run: cargo clippy -p netkit --all-targets -- -D warnings
       - name: tests
         run: cargo test -p netkit
+      # The app crate has Windows-only code (Credential Manager for SSH secrets);
+      # its build needs the UI bundle for tauri::generate_context!.
+      - uses: oven-sh/setup-bun@v2
+      - name: UI build (for the app crate)
+        working-directory: app
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: clippy (app)
+        run: cargo clippy -p tabalong-nettools --all-targets -- -D warnings
 
   # Mobile builds: compile checks only (nothing is signed or uploaded here).
   android:

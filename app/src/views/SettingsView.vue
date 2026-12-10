@@ -11,6 +11,7 @@ import { SegmentedButtons, type SegmentOption } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import Field from '@/components/Field.vue'
+import SshSettings from '@/components/ssh/SshSettings.vue'
 import ListItem from '@/components/ListItem.vue'
 import AppMark from '@/components/AppMark.vue'
 import { LOCALES, type Locale } from '@/i18n'
@@ -208,6 +209,8 @@ const row = 'flex flex-col gap-3 border-b border-outline-variant px-5 py-5 last:
         </div>
       </div>
     </section>
+
+    <SshSettings />
 
     <section>
       <h2 :class="heading">{{ t('settings.history') }}</h2>

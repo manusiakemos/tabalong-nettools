@@ -6,8 +6,11 @@ import { errorMessage } from '@/lib/format'
 import { useUiStore } from '@/stores/ui'
 
 interface Options<K extends TaskKind> {
-  /** `?host=` / `?port=` from a saved server */
-  onPrefill: (host: string | null, port: number | null) => void
+  /**
+   * `?host=` / `?port=` from a saved server. `extra` carries the other string
+   * query values (SSH: `user`, `credentialId`).
+   */
+  onPrefill: (host: string | null, port: number | null, extra: Record<string, string>) => void
   /** `?rerun=<taskId>`: params loaded via task_get */
   onRerun: (params: ParamsMap[K], target: string) => void
 }
@@ -29,7 +32,11 @@ export function useToolQuery<K extends TaskKind>(kind: K, opts: Options<K>) {
       const rerun = typeof q.rerun === 'string' ? q.rerun : null
       const host = typeof q.host === 'string' ? q.host : null
       const portStr = typeof q.port === 'string' ? q.port : null
-      if (!rerun && host === null && portStr === null) return
+      const extra: Record<string, string> = {}
+      for (const [k, v] of Object.entries(q)) {
+        if (k !== 'host' && k !== 'port' && k !== 'rerun' && typeof v === 'string') extra[k] = v
+      }
+      if (!rerun && host === null && portStr === null && !Object.keys(extra).length) return
 
       if (rerun) {
         if (isTauri()) {
@@ -42,7 +49,7 @@ export function useToolQuery<K extends TaskKind>(kind: K, opts: Options<K>) {
         }
       } else {
         const port = portStr ? Number(portStr) : null
-        opts.onPrefill(host, port && Number.isFinite(port) ? port : null)
+        opts.onPrefill(host, port && Number.isFinite(port) ? port : null, extra)
       }
       void router.replace({ name: kind, query: {} })
     },

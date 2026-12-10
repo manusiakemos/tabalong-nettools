@@ -4,8 +4,8 @@
  */
 import { Channel, invoke } from '@tauri-apps/api/core'
 
-export type TaskKind = 'ping' | 'traceroute' | 'dns' | 'portscan' | 'whois' | 'telnet' | 'lanscan' | 'httpbench'
-export const TASK_KINDS: TaskKind[] = ['ping', 'traceroute', 'dns', 'portscan', 'whois', 'telnet', 'lanscan', 'httpbench']
+export type TaskKind = 'ping' | 'traceroute' | 'dns' | 'portscan' | 'whois' | 'telnet' | 'ssh' | 'lanscan' | 'httpbench'
+export const TASK_KINDS: TaskKind[] = ['ping', 'traceroute', 'dns', 'portscan', 'whois', 'telnet', 'ssh', 'lanscan', 'httpbench']
 
 export type FinishStatus = 'ok' | 'cancelled' | 'error'
 export type TaskStatus = 'running' | FinishStatus
@@ -65,6 +65,33 @@ export interface TelnetParams {
   rows: number
 }
 
+export type SshAuthMethod = 'password' | 'key' | 'saved'
+
+/**
+ * SSH auth. Secrets (password, privateKey, passphrase) are only sent to the
+ * backend; stored tasks keep `{ method, credentialId? }`.
+ */
+export interface SshAuth {
+  method: SshAuthMethod
+  password?: string
+  /** OpenSSH / PEM text */
+  privateKey?: string
+  passphrase?: string
+  credentialId?: string
+}
+
+export interface SshParams {
+  host: string
+  port: number
+  username: string
+  auth: SshAuth
+  timeoutMs: number
+  cols: number
+  rows: number
+  /** 0 = off */
+  keepaliveSec: number
+}
+
 export interface LanscanParams {
   /** empty / omitted = auto */
   cidr?: string
@@ -98,6 +125,7 @@ export interface ParamsMap {
   portscan: PortscanParams
   whois: WhoisParams
   telnet: TelnetParams
+  ssh: SshParams
   lanscan: LanscanParams
   httpbench: HttpbenchParams
 }
@@ -179,6 +207,7 @@ export interface ItemMap {
   portscan: PortscanItem
   whois: WhoisItem
   telnet: never
+  ssh: never
   lanscan: LanscanItem
   httpbench: HttpbenchItem
 }
@@ -235,6 +264,18 @@ export interface TelnetSummary {
   durationMs: number
 }
 
+export interface SshSummary {
+  ip: string
+  port: number
+  username: string
+  authMethod: SshAuthMethod
+  hostKeyFingerprint: string
+  serverVersion?: string | null
+  bytesIn: number
+  bytesOut: number
+  durationMs: number
+}
+
 export interface LanscanSummary {
   subnet: string
   scanned: number
@@ -274,6 +315,7 @@ export interface SummaryMap {
   portscan: PortscanSummary
   whois: WhoisSummary
   telnet: TelnetSummary
+  ssh: SshSummary
   lanscan: LanscanSummary
   httpbench: HttpbenchSummary
 }
@@ -286,6 +328,8 @@ export type TaskEvent<K extends TaskKind = TaskKind> =
   | { type: 'progress'; done: number; total: number; etaMs: number | null }
   | { type: 'log'; message: string }
   | { type: 'output'; data: number[] }
+  | ({ type: 'hostKey' } & HostKeyPrompt)
+  | { type: 'connected'; serverVersion: string | null }
   | {
       type: 'finished'
       status: FinishStatus
@@ -293,12 +337,26 @@ export type TaskEvent<K extends TaskKind = TaskKind> =
       error: string | null
     }
 
+/** SSH: host key not known yet, or different from the stored one. */
+export interface HostKeyPrompt {
+  host: string
+  port: number
+  algorithm: string
+  /** `SHA256:...` */
+  fingerprint: string
+  status: 'new' | 'changed'
+  /** only for `changed` */
+  knownFingerprint: string | null
+}
+
 export interface TaskHandlers<K extends TaskKind> {
   onStarted?: (taskId: string) => void
   onItem?: (item: ItemMap[K]) => void
   onProgress?: (p: { done: number; total: number; etaMs: number | null }) => void
   onLog?: (message: string) => void
   onOutput?: (bytes: Uint8Array) => void
+  onHostKey?: (prompt: HostKeyPrompt) => void
+  onConnected?: (serverVersion: string | null) => void
   onFinished?: (f: { status: FinishStatus; summary: SummaryMap[K] | null; error: string | null }) => void
   /** Any event, after the specific handler ran. */
   onEvent?: (ev: TaskEvent<K>) => void
@@ -307,8 +365,10 @@ export interface TaskHandlers<K extends TaskKind> {
 export interface RunningTask {
   taskId: string
   cancel: () => Promise<void>
-  /** Telnet only: send bytes typed in the terminal */
+  /** Telnet / SSH: send bytes typed in the terminal */
   input: (data: Uint8Array | number[]) => Promise<void>
+  /** Telnet (NAWS) / SSH (window-change): terminal size in cells */
+  resize: (cols: number, rows: number) => Promise<void>
 }
 
 // ---------- Commands: tasks ----------
@@ -328,6 +388,10 @@ export function taskCancel(taskId: string): Promise<void> {
 
 export function taskInput(taskId: string, data: Uint8Array | number[]): Promise<void> {
   return invoke<void>('task_input', { taskId, data: Array.from(data) })
+}
+
+export function taskResize(taskId: string, cols: number, rows: number): Promise<void> {
+  return invoke<void>('task_resize', { taskId, cols, rows })
 }
 
 /**
@@ -358,6 +422,19 @@ export async function runTask<K extends TaskKind>(
       case 'output':
         handlers.onOutput?.(Uint8Array.from(ev.data))
         break
+      case 'hostKey':
+        handlers.onHostKey?.({
+          host: ev.host,
+          port: ev.port,
+          algorithm: ev.algorithm,
+          fingerprint: ev.fingerprint,
+          status: ev.status,
+          knownFingerprint: ev.knownFingerprint ?? null,
+        })
+        break
+      case 'connected':
+        handlers.onConnected?.(ev.serverVersion ?? null)
+        break
       case 'finished':
         handlers.onFinished?.({
           status: ev.status,
@@ -373,6 +450,7 @@ export async function runTask<K extends TaskKind>(
     taskId,
     cancel: () => taskCancel(taskId),
     input: (data) => taskInput(taskId, data),
+    resize: (cols, rows) => taskResize(taskId, cols, rows),
   }
 }
 
@@ -400,13 +478,17 @@ export interface Server {
   tags: string[]
   notes: string
   sortOrder: number
+  /** default SSH user for this server */
+  sshUser?: string | null
+  /** saved SSH credential to use */
+  sshCredentialId?: string | null
 }
 
 export interface TaskResult<K extends TaskKind = TaskKind> {
   items: ItemMap[K][]
   summary: SummaryMap[K] | null
   error: string | null
-  /** Telnet: raw session bytes (assumed number[] or text) */
+  /** Telnet / SSH: raw session bytes (assumed number[] or text) */
   output?: number[] | string | null
   /** `log` messages emitted while the task ran */
   logs?: string[] | null
@@ -445,3 +527,72 @@ export const settingSet = (key: string, value: string) => invoke<void>('setting_
 /** True when running inside the Tauri webview (false in a plain browser via `vite`). */
 export const isTauri = () =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in (window as unknown as Record<string, unknown>)
+
+// ---------- SSH: host keys ----------
+
+export interface KnownHost {
+  id: string
+  host: string
+  port: number
+  algorithm: string
+  fingerprint: string
+  addedAt: number
+}
+
+export const sshHostkeyReply = (taskId: string, accept: boolean, remember: boolean) =>
+  invoke<void>('ssh_hostkey_reply', { taskId, accept, remember })
+export const knownHostsList = () => invoke<KnownHost[]>('known_hosts_list')
+export const knownHostDelete = (id: string) => invoke<void>('known_host_delete', { id })
+
+// ---------- SSH: saved credentials (secrets live in the OS keychain) ----------
+
+export type SshCredentialKind = 'password' | 'key'
+
+export interface SshCredential {
+  id: string
+  label: string
+  username: string
+  kind: SshCredentialKind
+  keyType?: string | null
+  keyFingerprint?: string | null
+  createdAt: number
+}
+
+export type SshSecret = { password: string } | { privateKey: string; passphrase?: string }
+
+export const keychainAvailable = () => invoke<boolean>('keychain_available')
+export const sshCredentialsList = () => invoke<SshCredential[]>('ssh_credentials_list')
+/** id '' = new; secret null = keep the stored secret */
+export const sshCredentialSave = (credential: SshCredential, secret: SshSecret | null) =>
+  invoke<SshCredential>('ssh_credential_save', { credential, secret })
+export const sshCredentialDelete = (id: string) => invoke<void>('ssh_credential_delete', { id })
+
+// ---------- SFTP (on top of a running `ssh` task) ----------
+
+export type SftpEntryKind = 'file' | 'dir' | 'symlink' | 'other'
+
+export interface SftpEntry {
+  name: string
+  path: string
+  kind: SftpEntryKind
+  size: number
+  modified: number | null
+  /** e.g. "rwxr-xr-x" */
+  permissions: string
+}
+
+export type TransferEvent =
+  | { type: 'progress'; transferId: string; done: number; total: number }
+  | { type: 'finished'; transferId: string; status: FinishStatus; error?: string | null }
+
+export const sftpHome = (taskId: string) => invoke<string>('sftp_home', { taskId })
+export const sftpList = (taskId: string, path: string) => invoke<SftpEntry[]>('sftp_list', { taskId, path })
+export const sftpMkdir = (taskId: string, path: string) => invoke<void>('sftp_mkdir', { taskId, path })
+export const sftpRename = (taskId: string, from: string, to: string) => invoke<void>('sftp_rename', { taskId, from, to })
+export const sftpRemove = (taskId: string, path: string, isDir: boolean) =>
+  invoke<void>('sftp_remove', { taskId, path, isDir })
+export const sftpDownload = (taskId: string, remotePath: string, localPath: string, onProgress: Channel<TransferEvent>) =>
+  invoke<string>('sftp_download', { taskId, remotePath, localPath, onProgress })
+export const sftpUpload = (taskId: string, localPath: string, remotePath: string, onProgress: Channel<TransferEvent>) =>
+  invoke<string>('sftp_upload', { taskId, localPath, remotePath, onProgress })
+export const sftpCancel = (transferId: string) => invoke<void>('sftp_cancel', { transferId })
