@@ -53,8 +53,9 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         CFBundleShortVersionString: 0.1.0
         CFBundleVersion: "0.1.0"
-        # SSH (russh + ring) bundles its own standard cryptography; see docs/release-mobile.md.
-        ITSAppUsesNonExemptEncryption: true
+        # SSH bundles standard (not proprietary) cryptography. Without France no export
+        # documentation is required, so this stays false; see docs/release-mobile.md.
+        ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: Tabalong NetTools memindai jaringan lokal untuk menemukan perangkat (LAN Scan) dan menguji perangkat di jaringan Anda.
         NSBonjourServices:
           - _http._tcp
