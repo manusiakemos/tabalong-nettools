@@ -140,12 +140,68 @@ aplikasi dan performa" atau matikan fitur itu secara bawaan di versi mobile.
 
 ## Catatan untuk reviewer (App Review Information / Play)
 
+Pengajuan App Store pertama (versi 0.1.2) dijawab Apple dengan *Guideline 2.1 - Information Needed*:
+mereka meminta rekaman layar dari perangkat fisik dan tujuh jawaban di bawah. Teks yang sama dipakai
+untuk dua hal: balasan ke reviewer di App Store Connect, dan kolom *Notes* di *App Review
+Information*, supaya pengajuan berikutnya tidak ditanya lagi. Untuk Google Play cukup paragraf 2 dan 3.
+
+Sebelum menempel, isi bagian dalam kurung siku. **Kredensial server SSH jangan pernah ditulis di repo
+ini** karena repo publik; isi langsung di App Store Connect saja.
+
+- **Server SSH uji.** Siapkan VM khusus review dengan user tanpa sudo dan login password. Port SSH
+  harus bisa dijangkau dari internet, dan beberapa file contoh disiapkan di home untuk SFTP. VM harus
+  tetap menyala selama review. Setelah aplikasi disetujui, hapus VM atau ganti passwordnya.
+- **Rekaman layar.** Rekam dari iPhone (Control Center > Screen Recording) dengan build yang diajukan,
+  pada iOS terbaru, mulai dari home screen. Durasinya sekitar 2 menit, dengan urutan:
+  1. Buka aplikasi. Terima ketentuan dan izin Local Network.
+  2. Ping `1.1.1.1`.
+  3. DNS Lookup `example.com`.
+  4. Trace Route `1.1.1.1`.
+  5. Port Scan ke router sendiri dengan preset web.
+  6. LAN Scan di Wi-Fi: tunjukkan tab Aktif, lalu tab Kosong.
+  7. SSH ke server uji, jalankan `ls`, lalu buka SFTP.
+  8. Whois `example.com`.
+  9. Recent Tasks: buka satu hasil, lalu Ekspor.
+  10. Pengaturan: tema dan bahasa.
+- Di *App Review Information*, *Sign-in required* tidak dicentang.
+
 ```text
-Tabalong NetTools is a network diagnostic utility (ping, traceroute, DNS, port scan, whois, telnet, LAN scan). No account or login is needed; every feature works right after install.
+Thank you for the review. Answers below; the same text is in App Review Information > Notes.
+
+1. Screen recording
+Attached: recorded on an iPhone [MODEL] running iOS [VERSION], starting from launch. The app has no account registration or login, no user-generated content, and no paid content.
+
+2. Purpose and target audience
+Tabalong NetTools is a network diagnostic utility for IT staff, system administrators, and technically minded users who look after their own networks and servers. It puts the standard troubleshooting tools in one app: ping, traceroute, DNS lookup, TCP port check, whois, telnet, SSH/SFTP, and a local network (LAN) scan. A typical use is checking from a phone whether a server or router is reachable, which services answer on it, or which IP addresses on an office subnet are still unused before assigning one to a new machine. Results, saved servers, and settings stay on the device.
 
 Local network access is used only when the user runs a tool against an address on their own network (for example LAN Scan, or a ping to the router). Port Scan makes ordinary TCP connections to ports the user chooses, limited in concurrency by default, and the app shows a lawful-use notice on first launch. There are no attack or exploitation features.
 
-To try it: open Ping, enter 1.1.1.1 and tap Start; or open DNS Lookup and look up example.com.
+3. How to use the main features
+No login or setup is needed; every tool works right after install.
+- Ping: open Ping, enter 1.1.1.1, tap Start.
+- DNS Lookup: enter example.com, tap Start.
+- Trace Route: enter 1.1.1.1, tap Start.
+- Whois: enter example.com, tap Start.
+- LAN Scan: connect to Wi-Fi, open LAN Scan, tap Start (the subnet is detected automatically). When the scan finishes, the "Free" tab lists addresses that did not answer.
+- Port Scan: enter a host you own (for example your router's address) and choose the "web" preset.
+- SSH/SFTP: open SSH, enter host [HOST], port [PORT], username [USER], password [PASSWORD], tap Connect, accept the host key, then run a command such as "ls". Tap SFTP to browse and download the sample files. This test server is provided for review only.
+- Recent Tasks keeps the history; every result can be exported as text, CSV, or PDF.
+iOS asks for Local Network permission the first time a tool contacts an address on the local network.
+
+4. External services
+The app has no backend, account system, analytics, advertising, payments, or AI services. Network traffic goes only to the hosts the user enters, plus:
+- DNS resolvers chosen by the user (system resolver by default; 1.1.1.1 or 8.8.8.8 optional).
+- Public whois servers (starting at whois.iana.org) for Whois lookups.
+- api.country.is, only to show a country flag next to public IP addresses. Local addresses are never sent, and the feature can be turned off in Settings.
+
+5. Regional differences
+The app works the same in every region where it is available. It is not offered in France because of encryption export documentation requirements; no feature changes by region.
+
+6. Regulated industry or third-party material
+Not applicable. The app is not in a regulated industry and contains no protected third-party content. It is open source under the MIT license (github.com/manusiakemos/tabalong-nettools).
+
+7. In-App Purchase
+None. The app is free, with no purchases, subscriptions, or ads.
 ```
 
 ## Sebelum mengajukan
