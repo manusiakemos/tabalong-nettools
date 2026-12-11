@@ -226,7 +226,7 @@ function buildToolReport(input: ReportInput): Report {
     case 'lanscan': {
       const items = input.items as LanscanItem[]
       const s = input.summary as LanscanSummary | null
-      const free = s ? freeIps(s, items) : null
+      const free = s && input.status !== 'cancelled' ? freeIps(s, items) : null
       return {
         ...base,
         summary: s
@@ -239,7 +239,12 @@ function buildToolReport(input: ReportInput): Report {
             ]
           : [],
         text: free?.length
-          ? [`${t('lanscan.freeTitle')}:`, ...toRanges(free).map((r) => `  ${rangeLabel(r)}`), t('lanscan.freeNote')].join('\n')
+          ? [
+              `${t('lanscan.freeTitle')}:`,
+              ...(items.some((i) => !i.isSelf) ? [] : [t('lanscan.freeNobody')]),
+              ...toRanges(free).map((r) => `  ${rangeLabel(r)}`),
+              t('lanscan.freeNote'),
+            ].join('\n')
           : undefined,
         columns: [t('lanscan.ip'), t('lanscan.hostname'), t('lanscan.mac'), t('lanscan.rtt'), t('lanscan.services')],
         rows: sortByIp(items).map((i) => [

@@ -356,7 +356,7 @@ export default {
     viewFree: 'Kosong',
     freeTitle: 'IP kosong',
     freeWait: 'Daftar IP kosong muncul setelah pemindaian selesai.',
-    freeIncomplete: 'Pemindaian tidak selesai, jadi IP kosong tidak bisa dipastikan. Jalankan ulang sampai selesai.',
+    freeIncomplete: 'Tidak semua alamat selesai diperiksa, jadi IP kosong tidak bisa dipastikan. Jalankan ulang sampai selesai.',
     freeNone: 'Tidak ada IP kosong',
     freeNobody: 'Tidak ada host lain yang menjawab. Pastikan perangkat ini bisa menjangkau subnet tersebut sebelum memakai IP di bawah.',
     freeNote: 'Kosong berarti tidak membalas ping maupun port umum (22, 80, 443, 3389, 8006, dan lainnya). Host yang sedang mati atau memblokir semuanya juga tampil sebagai kosong.',

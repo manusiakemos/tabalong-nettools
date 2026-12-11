@@ -358,7 +358,7 @@ const en: typeof id = {
     viewFree: 'Free',
     freeTitle: 'Free IPs',
     freeWait: 'Free IPs are listed when the scan finishes.',
-    freeIncomplete: 'The scan did not finish, so free IPs cannot be determined. Run it again to the end.',
+    freeIncomplete: 'Not every address was checked, so free IPs cannot be determined. Run the scan again to the end.',
     freeNone: 'No free IPs',
     freeNobody: 'No other host answered. Check that this device can reach the subnet before using an address below.',
     freeNote: 'Free means no reply to ping or to common ports (22, 80, 443, 3389, 8006 and others). Hosts that are powered off or block everything also show as free.',

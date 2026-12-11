@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
@@ -57,7 +58,7 @@ impl Default for LanScanParams {
         Self {
             cidr: None,
             timeout_ms: 800,
-            concurrency: 64,
+            concurrency: 50,
             mdns: true,
             resolve_names: true,
         }
@@ -138,13 +139,30 @@ fn start_mdns(cancel: CancellationToken, duration: Duration, tx: mpsc::Unbounded
     Ok(())
 }
 
+enum Probed {
+    /// The address answered: round-trip time and the probe that saw it.
+    Up(Duration, &'static str),
+    Silent,
+    /// A local error stopped a probe, so silence proves nothing.
+    Unknown,
+}
+
+/// True when a probe failed on this machine rather than at the target: out of
+/// sockets, EPERM (firewall or OS block) or Windows' WSAEACCES. Not EACCES,
+/// which macOS and iOS return for a broadcast address.
+fn is_local_error(e: &std::io::Error) -> bool {
+    util::is_fd_exhausted(e) || matches!(e.raw_os_error(), Some(1) | Some(10013))
+}
+
 async fn probe_host(
     ip: Ipv4Addr,
     ports: &[u16],
     timeout: Duration,
     use_icmp: bool,
     cancel: CancellationToken,
-) -> Option<(Duration, &'static str)> {
+) -> Probed {
+    let blocked = AtomicBool::new(false);
+    let blocked = &blocked;
     let icmp_fut = {
         let cancel = cancel.clone();
         async move {
@@ -161,6 +179,10 @@ async fn probe_host(
             };
             match icmp::probe_async(probe, &cancel).await {
                 Ok(Some(r)) if r.kind == ReplyKind::Echo => Some((r.rtt, "icmp")),
+                Err(e) if is_local_error(&e) => {
+                    blocked.store(true, Ordering::Relaxed);
+                    None
+                }
                 _ => None,
             }
         }
@@ -171,6 +193,10 @@ async fn probe_host(
             Box::pin(async move {
                 match util::tcp_probe(SocketAddr::new(IpAddr::V4(ip), port), timeout, &cancel).await {
                     TcpOutcome::Open(rtt, _) | TcpOutcome::Refused(rtt) => Ok(rtt),
+                    TcpOutcome::Failed(e) if is_local_error(&e) => {
+                        blocked.store(true, Ordering::Relaxed);
+                        Err(())
+                    }
                     _ => Err(()),
                 }
             })
@@ -178,9 +204,14 @@ async fn probe_host(
         select_ok(probes).await.ok().map(|(rtt, _)| (rtt, "tcp"))
     };
     tokio::pin!(icmp_fut, tcp_fut);
-    tokio::select! {
+    let hit = tokio::select! {
         a = &mut icmp_fut => match a { Some(hit) => Some(hit), None => tcp_fut.await },
         b = &mut tcp_fut => match b { Some(hit) => Some(hit), None => icmp_fut.await },
+    };
+    match hit {
+        Some((rtt, source)) => Probed::Up(rtt, source),
+        None if blocked.load(Ordering::Relaxed) => Probed::Unknown,
+        None => Probed::Silent,
     }
 }
 
@@ -251,12 +282,14 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
             let is_self = own_ips.contains(&ip);
             async move {
                 let hit = if is_self {
-                    Some((Duration::ZERO, "self"))
+                    Probed::Up(Duration::ZERO, "self")
                 } else {
                     probe_host(ip, PROBE_PORTS, timeout, use_icmp, cancel.clone()).await
                 };
-                let hostname = match (hit, resolve) {
-                    (Some(_), true) => util::reverse_name(IpAddr::V4(ip), Duration::from_millis(1200), &cancel).await,
+                let hostname = match (&hit, resolve) {
+                    (Probed::Up(..), true) => {
+                        util::reverse_name(IpAddr::V4(ip), Duration::from_millis(1200), &cancel).await
+                    }
                     _ => None,
                 };
                 (ip, hit, hostname, is_self)
@@ -265,6 +298,7 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
         .buffer_unordered(concurrency);
 
     let mut done = 0usize;
+    let mut unprobed = 0usize;
     let mut sweep_done = false;
     let mut mdns_open = p.mdns;
     let mut last_progress = Instant::now();
@@ -277,7 +311,10 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
                 Some(_) if ctx.is_cancelled() => break,
                 Some((ip, hit, hostname, is_self)) => {
                     done += 1;
-                    if let Some((rtt, source)) = hit {
+                    if matches!(hit, Probed::Unknown) {
+                        unprobed += 1;
+                    }
+                    if let Probed::Up(rtt, source) = hit {
                         let host = found.entry(ip).or_insert_with(|| LanHost { ip: ip.to_string(), ..Default::default() });
                         host.rtt_ms = Some(ms(rtt));
                         host.is_self = is_self;
@@ -332,9 +369,15 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
         }
     }
 
+    if unprobed > 0 {
+        ctx.log(format!(
+            "{unprobed} address(es) could not be checked (out of sockets or blocked by the system)"
+        ));
+    }
+
     Ok(LanScanSummary {
         subnet,
-        scanned: done,
+        scanned: done - unprobed,
         found: found.len(),
         elapsed_ms: ms(started.elapsed()),
     })
@@ -348,6 +391,14 @@ mod tests {
     fn service_names() {
         assert_eq!(pretty_service("_googlecast._tcp.local."), "googlecast");
         assert_eq!(pretty_service("_ipp._tcp.local."), "ipp");
+    }
+
+    #[test]
+    fn local_errors_are_not_silence() {
+        let os = std::io::Error::from_raw_os_error;
+        assert!(is_local_error(&os(24))); // too many open files
+        assert!(is_local_error(&os(1))); // EPERM
+        assert!(!is_local_error(&os(13))); // EACCES: broadcast address
     }
 
     #[tokio::test]
@@ -383,6 +434,6 @@ mod tests {
             CancellationToken::new(),
         )
         .await;
-        assert_eq!(hit.map(|(_, source)| source), Some("tcp"));
+        assert!(matches!(hit, Probed::Up(_, "tcp")));
     }
 }

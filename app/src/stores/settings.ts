@@ -28,7 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dnsResolver: 'system',
   customResolvers: [],
   portscanConcurrency: 100,
-  lanscanConcurrency: 64,
+  lanscanConcurrency: 50,
   retentionDays: 30,
   retentionMax: 500,
   acceptedTerms: false,

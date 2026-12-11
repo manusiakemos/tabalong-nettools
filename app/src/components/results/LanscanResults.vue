@@ -14,7 +14,12 @@ import { fmtDuration, fmtMs } from '@/lib/format'
 import { freeIps } from '@/lib/net'
 import { sortByIp } from '@/lib/report'
 
-const props = defineProps<{ items: LanscanItem[]; summary: LanscanSummary | null; running?: boolean }>()
+const props = defineProps<{
+  items: LanscanItem[]
+  summary: LanscanSummary | null
+  running?: boolean
+  status?: string | null
+}>()
 const { t } = useI18n()
 const wide = useMediaQuery('(min-width: 768px)')
 
@@ -23,7 +28,11 @@ const views = computed(() => [
   { value: 'active' as const, label: t('lanscan.viewActive') },
   { value: 'free' as const, label: t('lanscan.viewFree') },
 ])
-const free = computed(() => (props.summary ? freeIps(props.summary, props.items) : null))
+// A stopped scan never lists free addresses: history from older versions can
+// count aborted probes as scanned.
+const free = computed(() =>
+  props.summary && props.status !== 'cancelled' ? freeIps(props.summary, props.items) : null,
+)
 const nobodyAnswered = computed(() => !props.items.some((i) => !i.isSelf))
 
 const devices = computed(() => sortByIp(props.items))
