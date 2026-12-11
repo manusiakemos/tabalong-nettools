@@ -21,6 +21,8 @@ use crate::{CancellationToken, Ctx, Error, Result};
 /// Ports that most devices answer on (open or RST), including iOS devices.
 /// 3389, 8006 and 8443 catch servers and VMs that drop ping.
 const PROBE_PORTS: &[u16] = &[80, 443, 22, 445, 139, 62078, 8080, 554, 53, 3389, 8006, 8443];
+// Answering ports are tracked as a u32 bit mask.
+const _: () = assert!(PROBE_PORTS.len() <= 32);
 
 const MDNS_TYPES: &[&str] = &[
     "_http._tcp.local.",
@@ -188,6 +190,11 @@ async fn probe_host(
             };
             match icmp::probe_async(probe, &cancel).await {
                 Ok(Some(r)) if r.kind == ReplyKind::Echo => Some((r.rtt, "icmp")),
+                // An ICMP error sent by the address itself (a firewall that
+                // rejects ping) proves it exists; a router reports for others.
+                Ok(Some(r)) if matches!(r.kind, ReplyKind::Unreachable(_)) && r.from == IpAddr::V4(ip) => {
+                    Some((r.rtt, "icmp"))
+                }
                 Err(e) if is_local_error(&e) => {
                     blocked.store(true, Ordering::Relaxed);
                     None
@@ -247,7 +254,10 @@ async fn probe_host(
         return Probed::Up(rtt, source);
     }
     match rtt {
-        Some(rtt) => Probed::Suspect(rtt, mask),
+        // Without ping there is no second opinion, and a firewalld server
+        // (ssh open, other ports "host prohibited") looks exactly like this.
+        Some(rtt) if use_icmp => Probed::Suspect(rtt, mask),
+        Some(rtt) => Probed::TcpUp(rtt, mask),
         None if blocked.load(Ordering::Relaxed) => Probed::Unknown,
         None => Probed::Silent,
     }
@@ -264,9 +274,26 @@ fn looks_intercepted(suspects: usize, scanned: usize) -> bool {
 /// of the suspect addresses. Routers rate-limit "host unreachable", so many
 /// fake answers carry no such hint; matching the ports catches them too.
 fn faked_ports(suspect_masks: &[u32]) -> u32 {
+    if suspect_masks.is_empty() {
+        return 0;
+    }
     (0..32)
         .filter(|bit| suspect_masks.iter().filter(|m| *m & (1 << bit) != 0).count() * 2 >= suspect_masks.len())
         .fold(0, |acc, bit| acc | 1 << bit)
+}
+
+/// Decides which TCP-only answers (`(ports mask, suspect)`) count as active
+/// hosts. Returns the ports the path fakes (0 when it looks honest) and a keep
+/// flag per answer. An answer on any port the path does not fake is kept.
+fn judge_tcp(answers: &[(u32, bool)], scanned: usize, on_link: bool) -> (u32, Vec<bool>) {
+    let suspects: Vec<u32> = answers.iter().filter(|a| a.1).map(|a| a.0).collect();
+    // No device sits between this machine and a directly connected subnet.
+    let faked = if !on_link && looks_intercepted(suspects.len(), scanned) {
+        faked_ports(&suspects)
+    } else {
+        0
+    };
+    (faked, answers.iter().map(|(mask, _)| mask & !faked != 0).collect())
 }
 
 fn push_unique(list: &mut Vec<String>, value: &str) -> bool {
@@ -418,21 +445,23 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
         }
     }
 
-    let intercepted = looks_intercepted(suspects.len(), done);
-    let faked = if intercepted {
-        faked_ports(&suspects.iter().map(|s| s.2).collect::<Vec<_>>())
-    } else {
-        0
-    };
+    let on_link = own_ips.iter().any(|ip| netinfo::network_of(*ip, prefix) == net);
+    let answers: Vec<_> = tcp_only
+        .into_iter()
+        .map(|a| (a, false))
+        .chain(suspects.into_iter().map(|a| (a, true)))
+        .collect();
+    let (faked, keep) = judge_tcp(
+        &answers
+            .iter()
+            .map(|((_, _, mask, _), suspect)| (*mask, *suspect))
+            .collect::<Vec<_>>(),
+        done,
+        on_link,
+    );
     let mut dropped = 0usize;
-    let kept_suspects = if intercepted {
-        dropped += suspects.len();
-        Vec::new()
-    } else {
-        suspects
-    };
-    for (ip, rtt, mask, hostname) in tcp_only.into_iter().chain(kept_suspects) {
-        if mask & !faked == 0 {
+    for (((ip, rtt, _, hostname), _), keep) in answers.into_iter().zip(keep) {
+        if !keep {
             dropped += 1;
             continue;
         }
@@ -447,7 +476,10 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
         }
         ctx.item(&*host);
     }
-    if intercepted {
+    if dropped > 0 {
+        // A dropped address may still be a real host that only uses those
+        // ports, so it is unknown rather than free.
+        unprobed += dropped;
         let ports: Vec<String> = PROBE_PORTS
             .iter()
             .enumerate()
@@ -456,8 +488,8 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
             .collect();
         ctx.log(format!(
             "A device on the network path (proxy or firewall) answers TCP port(s) {} for addresses that do not exist. \
-             {dropped} address(es) that answered only that way are not counted as active. \
-             Scan from inside that network (for example over VPN) for reliable results.",
+             {dropped} address(es) answered only on those ports, so they are not listed as active and cannot be \
+             confirmed free from here. Scan from inside that network (for example over VPN) for reliable results.",
             ports.join(", ")
         ));
     }
@@ -476,7 +508,8 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
         }
     }
 
-    if unprobed > 0 {
+    if unprobed > dropped {
+        let unprobed = unprobed - dropped;
         ctx.log(format!(
             "{unprobed} address(es) could not be checked (out of sockets or blocked by the system)"
         ));
@@ -511,10 +544,27 @@ mod tests {
     }
 
     #[test]
+    fn judge_keeps_hosts_on_ports_the_path_does_not_fake() {
+        // 10 fake answers on ports 0 and 1, plus 2 without an unreachable hint
+        let mut answers = vec![(0b11, true); 10];
+        answers.extend([(0b11, false), (0b11, false)]);
+        answers.push((0b100, false)); // real host on port 2
+        answers.push((0b111, true)); // firewalld host: port 2 open, ping blocked
+        let (faked, keep) = judge_tcp(&answers, 40, false);
+        assert_eq!(faked, 0b11);
+        assert_eq!(keep.iter().filter(|k| !**k).count(), 12);
+        assert!(keep[12] && keep[13]);
+        // A directly connected subnet or a handful of suspects drops nothing.
+        assert!(judge_tcp(&answers, 40, true).1.iter().all(|k| *k));
+        assert!(judge_tcp(&answers[..5], 254, false).1.iter().all(|k| *k));
+    }
+
+    #[test]
     fn faked_ports_are_the_common_ones() {
         // ports 0 and 2 answer everywhere, port 5 on one odd host
         let masks = [0b101, 0b101, 0b100101, 0b101];
         assert_eq!(faked_ports(&masks), 0b101);
+        assert_eq!(faked_ports(&[]), 0);
     }
 
     #[test]
