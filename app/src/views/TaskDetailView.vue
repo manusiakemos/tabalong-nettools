@@ -225,7 +225,7 @@ async function remove() {
       <DnsResults v-else-if="row.kind === 'dns'" :items="items" :summary="summary" />
       <PortscanResults v-else-if="row.kind === 'portscan'" :items="items" :summary="summary" />
       <WhoisResults v-else-if="row.kind === 'whois'" :items="items" :summary="summary" :query="row.target" />
-      <LanscanResults v-else-if="row.kind === 'lanscan'" :items="items" :summary="summary" />
+      <LanscanResults v-else-if="row.kind === 'lanscan'" :items="items" :summary="summary" :status="row.status" />
       <HttpbenchResults v-else-if="row.kind === 'httpbench'" :items="items" :summary="summary" />
       <template v-else-if="row.kind === 'telnet' || row.kind === 'ssh'">
         <StatGrid v-if="telnetStats.length" :stats="telnetStats" :title="t('task.summary')" />

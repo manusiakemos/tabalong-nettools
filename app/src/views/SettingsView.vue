@@ -157,8 +157,10 @@ const row = 'flex flex-col gap-3 border-b border-outline-variant px-5 py-5 last:
                 v-model="newResolver"
                 class="font-mono"
                 :placeholder="t('dns.customPlaceholder')"
-                inputmode="decimal"
+                inputmode="url"
                 autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
               />
             </Field>
             <Button type="submit" variant="outline" class="mt-[1.8125rem]" :disabled="!newResolver.trim()">
@@ -187,10 +189,10 @@ const row = 'flex flex-col gap-3 border-b border-outline-variant px-5 py-5 last:
                 :model-value="settings.values.lanscanConcurrency"
                 type="number"
                 min="1"
-                max="1024"
+                max="50"
                 inputmode="numeric"
                 class="font-mono"
-                @change="updateNumber('lanscanConcurrency', $event, 1, 1024)"
+                @change="updateNumber('lanscanConcurrency', $event, 1, 50)"
               />
             </Field>
           </div>

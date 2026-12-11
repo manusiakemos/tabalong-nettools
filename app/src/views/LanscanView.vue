@@ -50,7 +50,7 @@ function start() {
   void task.start(c || autoCidr.value || 'auto', {
     cidr: c || undefined,
     timeoutMs: intOr(opts.timeoutMs, 800, 50),
-    concurrency: intOr(opts.concurrency, settings.values.lanscanConcurrency, 1, 1024),
+    concurrency: intOr(opts.concurrency, settings.values.lanscanConcurrency, 1, 50),
     mdns: opts.mdns,
   })
 }
@@ -84,7 +84,9 @@ useToolQuery('lanscan', {
           class="font-mono"
           :placeholder="autoCidr || '192.168.1.0/24'"
           autocapitalize="off"
-          inputmode="decimal"
+          autocorrect="off"
+          spellcheck="false"
+          inputmode="url"
           :disabled="task.running"
         />
       </Field>
@@ -104,7 +106,7 @@ useToolQuery('lanscan', {
           v-model.number="opts.concurrency"
           type="number"
           min="1"
-          max="1024"
+          max="50"
           inputmode="numeric"
           class="font-mono"
           @input="concurrencyTouched = true"
@@ -118,6 +120,6 @@ useToolQuery('lanscan', {
     <template #notice>
       <p v-if="noArp" class="flex gap-3 rounded-lg bg-surface-container px-5 py-3 text-sm text-on-surface-variant">{{ t('lanscan.noMac') }}</p>
     </template>
-    <LanscanResults :items="task.items" :summary="task.summary" :running="task.running" />
+    <LanscanResults :items="task.items" :summary="task.summary" :running="task.running" :status="task.status" />
   </ToolPage>
 </template>
