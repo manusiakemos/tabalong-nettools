@@ -145,12 +145,17 @@ mereka meminta rekaman layar dari perangkat fisik dan tujuh jawaban di bawah. Te
 untuk dua hal: balasan ke reviewer di App Store Connect, dan kolom *Notes* di *App Review
 Information*, supaya pengajuan berikutnya tidak ditanya lagi. Untuk Google Play cukup paragraf 2 dan 3.
 
-Sebelum menempel, isi bagian dalam kurung siku. **Kredensial server SSH jangan pernah ditulis di repo
-ini** karena repo publik; isi langsung di App Store Connect saja.
+Sebelum menempel, isi bagian dalam kurung siku.
 
-- **Server SSH uji.** Siapkan VM khusus review dengan user tanpa sudo dan login password. Port SSH
-  harus bisa dijangkau dari internet, dan beberapa file contoh disiapkan di home untuk SFTP. VM harus
-  tetap menyala selama review. Setelah aplikasi disetujui, hapus VM atau ganti passwordnya.
+- **Server SSH uji.** Reviewer memakai server demo publik `test.rebex.net` (user `demo`, password
+  `password`, dipublikasikan Rebex di https://test.rebex.net/). Shell-nya virtual dengan perintah
+  terbatas (`ls`, `help`), dan SFTP hanya baca: file bisa dilihat dan diunduh, unggah ditolak. Sudah
+  dicoba dengan klien SSH aplikasi (Desember 2026). Server ini milik pihak ketiga, jadi cek dulu masih
+  hidup sebelum mengajukan. Jangan pernah memberi reviewer akses ke server produksi; bila nanti perlu
+  server sendiri, pakai VM sekali pakai dengan user tanpa sudo, dan jangan tulis kredensialnya di repo
+  ini karena repo publik.
+- **Jaringan internal di video.** Server dan subnet kantor yang hanya bisa dijangkau lewat VPN boleh
+  muncul di video, tapi jangan dijadikan langkah uji untuk reviewer.
 - **Rekaman layar.** Rekam dari iPhone (Control Center > Screen Recording) dengan build yang diajukan,
   pada iOS terbaru, mulai dari home screen. Durasinya sekitar 2 menit, dengan urutan:
   1. Buka aplikasi. Terima ketentuan dan izin Local Network.
@@ -159,8 +164,8 @@ ini** karena repo publik; isi langsung di App Store Connect saja.
   4. Trace Route `1.1.1.1`.
   5. Port Scan ke router sendiri dengan preset web.
   6. LAN Scan di Wi-Fi: tunjukkan tab Aktif, lalu tab Kosong.
-  7. SSH ke server uji, jalankan `ls`, lalu buka SFTP.
-  8. Whois `example.com`.
+  7. SSH ke `test.rebex.net` (atau server sendiri), jalankan `ls`, lalu buka SFTP.
+  8. Telnet ke `test.rebex.net` port 22 (banner SSH muncul), lalu Whois `example.com`.
   9. Recent Tasks: buka satu hasil, lalu Ekspor.
   10. Pengaturan: tema dan bahasa.
 - Di *App Review Information*, *Sign-in required* tidak dicentang.
@@ -182,9 +187,10 @@ No login or setup is needed; every tool works right after install.
 - DNS Lookup: enter example.com, tap Start.
 - Trace Route: enter 1.1.1.1, tap Start.
 - Whois: enter example.com, tap Start.
-- LAN Scan: connect to Wi-Fi, open LAN Scan, tap Start (the subnet is detected automatically). When the scan finishes, the "Free" tab lists addresses that did not answer.
+- LAN Scan: connect to Wi-Fi, open LAN Scan, tap Start (the subnet is detected automatically). When the scan finishes, the "Free" tab lists addresses that did not answer. The recording shows a scan of our office network over VPN; on any Wi-Fi network you will see your own devices.
 - Port Scan: enter a host you own (for example your router's address) and choose the "web" preset.
-- SSH/SFTP: open SSH, enter host [HOST], port [PORT], username [USER], password [PASSWORD], tap Connect, accept the host key, then run a command such as "ls". Tap SFTP to browse and download the sample files. This test server is provided for review only.
+- Telnet: enter host test.rebex.net, port 22, tap Connect. The server's SSH greeting appears in the terminal.
+- SSH/SFTP: open SSH, enter host test.rebex.net, port 22, username demo, password password, tap Connect and accept the host key. Run "ls" in the terminal (the server has a limited demo shell; type "help" for its commands). Open SFTP to browse and download readme.txt. This is Rebex's public test server (https://test.rebex.net/); it is read-only, so uploads are refused by the server.
 - Recent Tasks keeps the history; every result can be exported as text, CSV, or PDF.
 iOS asks for Local Network permission the first time a tool contacts an address on the local network.
 
