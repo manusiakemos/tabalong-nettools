@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use futures::future::select_ok;
+use futures::stream::FuturesUnordered;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
@@ -142,6 +142,15 @@ fn start_mdns(cancel: CancellationToken, duration: Duration, tx: mpsc::Unbounded
 enum Probed {
     /// The address answered: round-trip time and the probe that saw it.
     Up(Duration, &'static str),
+    /// Only TCP answered: round-trip time and the ports that answered, as a
+    /// bit mask over the probed ports.
+    TcpUp(Duration, u32),
+    /// A TCP port answered, but another port was reported "host unreachable"
+    /// and ping got no reply. Either a device on the path (proxy, firewall)
+    /// answers for every address, or the host rejects ports with ICMP
+    /// "host prohibited" (firewalld) and drops ping. `run` tells them apart
+    /// by how many addresses look like this.
+    Suspect(Duration, u32),
     Silent,
     /// A local error stopped a probe, so silence proves nothing.
     Unknown,
@@ -187,32 +196,77 @@ async fn probe_host(
             }
         }
     };
+    // Every port is awaited (each is bounded by `timeout`): a "host
+    // unreachable" on one port is what exposes a fake answer on another.
     let tcp_fut = async move {
-        let probes = ports.iter().map(|&port| {
-            let cancel = cancel.clone();
-            Box::pin(async move {
-                match util::tcp_probe(SocketAddr::new(IpAddr::V4(ip), port), timeout, &cancel).await {
-                    TcpOutcome::Open(rtt, _) | TcpOutcome::Refused(rtt) => Ok(rtt),
-                    TcpOutcome::Failed(e) if is_local_error(&e) => {
-                        blocked.store(true, Ordering::Relaxed);
-                        Err(())
-                    }
-                    _ => Err(()),
+        let mut probes: FuturesUnordered<_> = ports
+            .iter()
+            .enumerate()
+            .map(|(i, &port)| {
+                let cancel = cancel.clone();
+                async move {
+                    let outcome = util::tcp_probe(SocketAddr::new(IpAddr::V4(ip), port), timeout, &cancel).await;
+                    (i, outcome)
                 }
             })
-        });
-        select_ok(probes).await.ok().map(|(rtt, _)| (rtt, "tcp"))
+            .collect();
+        let mut rtt: Option<Duration> = None;
+        let mut mask = 0u32;
+        let mut unreachable = false;
+        while let Some((i, outcome)) = probes.next().await {
+            match outcome {
+                TcpOutcome::Open(r, _) | TcpOutcome::Refused(r) => {
+                    rtt = Some(rtt.map_or(r, |old| old.min(r)));
+                    mask |= 1 << i;
+                }
+                TcpOutcome::Failed(e) if e.kind() == std::io::ErrorKind::HostUnreachable => unreachable = true,
+                TcpOutcome::Failed(e) if is_local_error(&e) => blocked.store(true, Ordering::Relaxed),
+                _ => {}
+            }
+        }
+        (rtt, mask, unreachable)
     };
     tokio::pin!(icmp_fut, tcp_fut);
-    let hit = tokio::select! {
-        a = &mut icmp_fut => match a { Some(hit) => Some(hit), None => tcp_fut.await },
-        b = &mut tcp_fut => match b { Some(hit) => Some(hit), None => icmp_fut.await },
+    let mut icmp_done = false;
+    let (rtt, mask, unreachable) = tokio::select! {
+        a = &mut icmp_fut => {
+            if let Some((rtt, source)) = a {
+                return Probed::Up(rtt, source);
+            }
+            icmp_done = true;
+            tcp_fut.await
+        }
+        b = &mut tcp_fut => b,
     };
-    match hit {
-        Some((rtt, source)) => Probed::Up(rtt, source),
+    if let Some(rtt) = rtt
+        && !unreachable
+    {
+        return Probed::TcpUp(rtt, mask);
+    }
+    if !icmp_done && let Some((rtt, source)) = icmp_fut.await {
+        return Probed::Up(rtt, source);
+    }
+    match rtt {
+        Some(rtt) => Probed::Suspect(rtt, mask),
         None if blocked.load(Ordering::Relaxed) => Probed::Unknown,
         None => Probed::Silent,
     }
+}
+
+/// Suspect answers on a large share of the subnet come from a device on the
+/// path, not from hosts. A few are kept: they are more likely real hosts
+/// behind firewalld, and listing a used address as free causes an IP conflict.
+fn looks_intercepted(suspects: usize, scanned: usize) -> bool {
+    suspects >= 8 && suspects * 4 >= scanned
+}
+
+/// Ports the path answers on by itself: those that answered on at least half
+/// of the suspect addresses. Routers rate-limit "host unreachable", so many
+/// fake answers carry no such hint; matching the ports catches them too.
+fn faked_ports(suspect_masks: &[u32]) -> u32 {
+    (0..32)
+        .filter(|bit| suspect_masks.iter().filter(|m| *m & (1 << bit) != 0).count() * 2 >= suspect_masks.len())
+        .fold(0, |acc, bit| acc | 1 << bit)
 }
 
 fn push_unique(list: &mut Vec<String>, value: &str) -> bool {
@@ -287,7 +341,7 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
                     probe_host(ip, PROBE_PORTS, timeout, use_icmp, cancel.clone()).await
                 };
                 let hostname = match (&hit, resolve) {
-                    (Probed::Up(..), true) => {
+                    (Probed::Up(..) | Probed::TcpUp(..) | Probed::Suspect(..), true) => {
                         util::reverse_name(IpAddr::V4(ip), Duration::from_millis(1200), &cancel).await
                     }
                     _ => None,
@@ -299,6 +353,10 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
 
     let mut done = 0usize;
     let mut unprobed = 0usize;
+    // TCP-only answers wait for the end of the sweep: only then is it known
+    // whether a device on the path answers for every address.
+    let mut tcp_only: Vec<(Ipv4Addr, Duration, u32, Option<String>)> = Vec::new();
+    let mut suspects: Vec<(Ipv4Addr, Duration, u32, Option<String>)> = Vec::new();
     let mut sweep_done = false;
     let mut mdns_open = p.mdns;
     let mut last_progress = Instant::now();
@@ -313,6 +371,11 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
                     done += 1;
                     if matches!(hit, Probed::Unknown) {
                         unprobed += 1;
+                    }
+                    match hit {
+                        Probed::TcpUp(rtt, mask) => tcp_only.push((ip, rtt, mask, hostname.clone())),
+                        Probed::Suspect(rtt, mask) => suspects.push((ip, rtt, mask, hostname.clone())),
+                        _ => {}
                     }
                     if let Probed::Up(rtt, source) = hit {
                         let host = found.entry(ip).or_insert_with(|| LanHost { ip: ip.to_string(), ..Default::default() });
@@ -355,6 +418,50 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
         }
     }
 
+    let intercepted = looks_intercepted(suspects.len(), done);
+    let faked = if intercepted {
+        faked_ports(&suspects.iter().map(|s| s.2).collect::<Vec<_>>())
+    } else {
+        0
+    };
+    let mut dropped = 0usize;
+    let kept_suspects = if intercepted {
+        dropped += suspects.len();
+        Vec::new()
+    } else {
+        suspects
+    };
+    for (ip, rtt, mask, hostname) in tcp_only.into_iter().chain(kept_suspects) {
+        if mask & !faked == 0 {
+            dropped += 1;
+            continue;
+        }
+        let host = found.entry(ip).or_insert_with(|| LanHost {
+            ip: ip.to_string(),
+            ..Default::default()
+        });
+        host.rtt_ms = Some(ms(rtt));
+        push_unique(&mut host.sources, "tcp");
+        if host.hostname.is_none() {
+            host.hostname = hostname;
+        }
+        ctx.item(&*host);
+    }
+    if intercepted {
+        let ports: Vec<String> = PROBE_PORTS
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| faked & (1 << i) != 0)
+            .map(|(_, p)| p.to_string())
+            .collect();
+        ctx.log(format!(
+            "A device on the network path (proxy or firewall) answers TCP port(s) {} for addresses that do not exist. \
+             {dropped} address(es) that answered only that way are not counted as active. \
+             Scan from inside that network (for example over VPN) for reliable results.",
+            ports.join(", ")
+        ));
+    }
+
     if !ctx.is_cancelled() && netinfo::ARP_SUPPORTED {
         let arp = tokio::task::spawn_blocking(netinfo::arp_table)
             .await
@@ -391,6 +498,23 @@ mod tests {
     fn service_names() {
         assert_eq!(pretty_service("_googlecast._tcp.local."), "googlecast");
         assert_eq!(pretty_service("_ipp._tcp.local."), "ipp");
+    }
+
+    #[test]
+    fn interception_needs_a_widespread_pattern() {
+        assert!(looks_intercepted(230, 254));
+        assert!(looks_intercepted(8, 30));
+        // One or a few firewalld hosts that drop ping stay active.
+        assert!(!looks_intercepted(3, 254));
+        assert!(!looks_intercepted(7, 10));
+        assert!(!looks_intercepted(40, 254));
+    }
+
+    #[test]
+    fn faked_ports_are_the_common_ones() {
+        // ports 0 and 2 answer everywhere, port 5 on one odd host
+        let masks = [0b101, 0b101, 0b100101, 0b101];
+        assert_eq!(faked_ports(&masks), 0b101);
     }
 
     #[test]
@@ -434,6 +558,6 @@ mod tests {
             CancellationToken::new(),
         )
         .await;
-        assert!(matches!(hit, Probed::Up(_, "tcp")));
+        assert!(matches!(hit, Probed::TcpUp(_, 1)));
     }
 }
