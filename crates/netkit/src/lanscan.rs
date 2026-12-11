@@ -86,6 +86,9 @@ pub struct LanScanSummary {
     pub scanned: usize,
     pub found: usize,
     pub elapsed_ms: f64,
+    /// TCP ports a device on the path answers for every address. Not empty
+    /// means some addresses could not be checked from here.
+    pub intercepted_ports: Vec<u16>,
 }
 
 struct MdnsHit {
@@ -445,7 +448,11 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
         }
     }
 
-    let on_link = own_ips.iter().any(|ip| netinfo::network_of(*ip, prefix) == net);
+    // Directly connected when this machine's network overlaps the scanned one.
+    let on_link = own.iter().any(|(ip, own_prefix)| {
+        let p = (*own_prefix).min(prefix);
+        netinfo::network_of(*ip, p) == netinfo::network_of(net, p)
+    });
     let answers: Vec<_> = tcp_only
         .into_iter()
         .map(|a| (a, false))
@@ -460,6 +467,7 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
         on_link,
     );
     let mut dropped = 0usize;
+    let mut intercepted_ports: Vec<u16> = Vec::new();
     for (((ip, rtt, _, hostname), _), keep) in answers.into_iter().zip(keep) {
         if !keep {
             dropped += 1;
@@ -480,12 +488,13 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
         // A dropped address may still be a real host that only uses those
         // ports, so it is unknown rather than free.
         unprobed += dropped;
-        let ports: Vec<String> = PROBE_PORTS
+        intercepted_ports = PROBE_PORTS
             .iter()
             .enumerate()
             .filter(|(i, _)| faked & (1 << i) != 0)
-            .map(|(_, p)| p.to_string())
+            .map(|(_, p)| *p)
             .collect();
+        let ports: Vec<String> = intercepted_ports.iter().map(u16::to_string).collect();
         ctx.log(format!(
             "A device on the network path (proxy or firewall) answers TCP port(s) {} for addresses that do not exist. \
              {dropped} address(es) answered only on those ports, so they are not listed as active and cannot be \
@@ -520,6 +529,7 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
         scanned: done - unprobed,
         found: found.len(),
         elapsed_ms: ms(started.elapsed()),
+        intercepted_ports,
     })
 }
 

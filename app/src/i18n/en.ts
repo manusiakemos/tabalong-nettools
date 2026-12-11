@@ -348,6 +348,7 @@ const en: typeof id = {
     subnet: 'Subnet',
     scanned: 'Scanned',
     found: 'Found',
+    intercepted: 'Ports answered by the path',
     elapsed: 'Elapsed',
     noMac: 'MAC addresses are not available on this platform.',
     noDevices: 'No devices found yet',
@@ -359,6 +360,8 @@ const en: typeof id = {
     freeTitle: 'Free IPs',
     freeWait: 'Free IPs are listed when the scan finishes.',
     freeIncomplete: 'Not every address was checked, so free IPs cannot be determined. Run the scan again to the end.',
+    freeIntercepted:
+      'A device on the network path (proxy or firewall) answers port {ports} for addresses that do not exist, so free IPs cannot be determined from here. Scan from inside that network, for example over VPN.',
     freeNone: 'No free IPs',
     freeNobody: 'No other host answered. Check that this device can reach the subnet before using an address below.',
     freeNote: 'Free means no reply to ping or to common ports (22, 80, 443, 3389, 8006 and others). Hosts that are powered off or block everything also show as free.',

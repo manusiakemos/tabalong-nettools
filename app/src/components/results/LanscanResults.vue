@@ -43,6 +43,7 @@ const stats = computed(() => {
     { label: t('lanscan.subnet'), value: s.subnet },
     { label: t('lanscan.scanned'), value: String(s.scanned) },
     { label: t('lanscan.found'), value: String(s.found) },
+    ...(s.interceptedPorts?.length ? [{ label: t('lanscan.intercepted'), value: s.interceptedPorts.join(', ') }] : []),
     { label: t('lanscan.elapsed'), value: fmtDuration(s.elapsedMs) },
   ]
 })
@@ -58,7 +59,13 @@ const stats = computed(() => {
     <template #toolbar>
       <SegmentedButtons v-model="view" :options="views" :label="t('lanscan.view')" />
     </template>
-    <LanscanFreeList v-if="view === 'free'" :free="free" :running="running" :nobody-answered="nobodyAnswered" />
+    <LanscanFreeList
+      v-if="view === 'free'"
+      :free="free"
+      :running="running"
+      :nobody-answered="nobodyAnswered"
+      :intercepted-ports="summary?.interceptedPorts"
+    />
     <EmptyState v-else-if="!items.length && !running" :title="t('lanscan.noDevices')" />
     <div v-else-if="wide" class="max-h-[60vh] overflow-auto">
       <table :class="tbl.table">

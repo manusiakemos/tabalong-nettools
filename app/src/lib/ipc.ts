@@ -285,6 +285,8 @@ export interface LanscanSummary {
   scanned: number
   found: number
   elapsedMs: number
+  /** TCP ports a device on the path answers for every address (missing before 0.1.4) */
+  interceptedPorts?: number[]
 }
 
 export interface HttpbenchSummary {
