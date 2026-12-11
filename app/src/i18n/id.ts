@@ -346,6 +346,7 @@ export default {
     subnet: 'Subnet',
     scanned: 'Dipindai',
     found: 'Ditemukan',
+    intercepted: 'Port dijawab perangkat di jalur',
     elapsed: 'Lama',
     noMac: 'Alamat MAC tidak tersedia di platform ini.',
     noDevices: 'Belum ada perangkat ditemukan',
@@ -357,6 +358,8 @@ export default {
     freeTitle: 'IP kosong',
     freeWait: 'Daftar IP kosong muncul setelah pemindaian selesai.',
     freeIncomplete: 'Tidak semua alamat selesai diperiksa, jadi IP kosong tidak bisa dipastikan. Jalankan ulang sampai selesai.',
+    freeIntercepted:
+      'Perangkat di jalur jaringan (proxy atau firewall) menjawab port {ports} atas nama alamat yang tidak ada, jadi IP kosong tidak bisa dipastikan dari sini. Pindai dari dalam jaringan itu, misalnya lewat VPN.',
     freeNone: 'Tidak ada IP kosong',
     freeNobody: 'Tidak ada host lain yang menjawab. Pastikan perangkat ini bisa menjangkau subnet tersebut sebelum memakai IP di bawah.',
     freeNote: 'Kosong berarti tidak membalas ping maupun port umum (22, 80, 443, 3389, 8006, dan lainnya). Host yang sedang mati atau memblokir semuanya juga tampil sebagai kosong.',

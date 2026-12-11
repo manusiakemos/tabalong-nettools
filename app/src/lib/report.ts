@@ -234,6 +234,9 @@ function buildToolReport(input: ReportInput): Report {
               [t('lanscan.subnet'), s.subnet],
               [t('lanscan.scanned'), String(s.scanned)],
               [t('lanscan.found'), String(s.found)],
+              ...(s.interceptedPorts?.length
+                ? [[t('lanscan.intercepted'), s.interceptedPorts.join(', ')] as [string, string]]
+                : []),
               ...(free ? [[t('lanscan.freeTitle'), String(free.length)] as [string, string]] : []),
               [t('lanscan.elapsed'), fmtDuration(s.elapsedMs)],
             ]

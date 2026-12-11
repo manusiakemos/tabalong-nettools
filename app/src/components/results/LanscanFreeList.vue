@@ -10,7 +10,13 @@ import { rangeLabel, toRanges } from '@/lib/net'
 import { useUiStore } from '@/stores/ui'
 
 /** `free` is null until a sweep has probed every address. */
-const props = defineProps<{ free: string[] | null; running?: boolean; nobodyAnswered: boolean }>()
+const props = defineProps<{
+  free: string[] | null
+  running?: boolean
+  nobodyAnswered: boolean
+  /** ports a device on the path answers for every address */
+  interceptedPorts?: number[]
+}>()
 const { t } = useI18n()
 const ui = useUiStore()
 const ranges = computed(() => toRanges(props.free ?? []))
@@ -27,7 +33,13 @@ async function copy(text: string) {
 
 <template>
   <p v-if="!free" class="px-4 py-8 text-center text-sm text-on-surface-variant">
-    {{ running ? t('lanscan.freeWait') : t('lanscan.freeIncomplete') }}
+    {{
+      running
+        ? t('lanscan.freeWait')
+        : interceptedPorts?.length
+          ? t('lanscan.freeIntercepted', { ports: interceptedPorts.join(', ') })
+          : t('lanscan.freeIncomplete')
+    }}
   </p>
   <EmptyState v-else-if="!free.length" :title="t('lanscan.freeNone')" />
   <template v-else>
