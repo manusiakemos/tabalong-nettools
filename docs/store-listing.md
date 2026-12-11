@@ -190,7 +190,7 @@ No login or setup is needed; every tool works right after install.
 - LAN Scan: connect to Wi-Fi, open LAN Scan, tap Start (the subnet is detected automatically). When the scan finishes, the "Free" tab lists addresses that did not answer. The recording shows a scan of our office network over VPN; on any Wi-Fi network you will see your own devices.
 - Port Scan: enter a host you own (for example your router's address) and choose the "web" preset.
 - Telnet: enter host test.rebex.net, port 22, tap Connect. The server's SSH greeting appears in the terminal.
-- SSH/SFTP: open SSH, enter host test.rebex.net, port 22, username demo, password password, tap Connect and accept the host key. Run "ls" in the terminal (the server has a limited demo shell; type "help" for its commands). Open SFTP to browse and download readme.txt. This is Rebex's public test server (https://test.rebex.net/); it is read-only, so uploads are refused by the server.
+- SSH/SFTP: open SSH, enter host test.rebex.net, port 22, username demo, password password, tap Connect and accept the host key. Run "ls" in the terminal (the server has a limited demo shell; type "help" for its commands). Open the Files tab to browse and download readme.txt over SFTP. This is Rebex's public test server (https://test.rebex.net/); it is read-only, so uploads are refused by the server.
 - Recent Tasks keeps the history; every result can be exported as text, CSV, or PDF.
 iOS asks for Local Network permission the first time a tool contacts an address on the local network.
 
