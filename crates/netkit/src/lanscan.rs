@@ -18,7 +18,8 @@ use crate::util::{self, TcpOutcome, ms};
 use crate::{CancellationToken, Ctx, Error, Result};
 
 /// Ports that most devices answer on (open or RST), including iOS devices.
-const PROBE_PORTS: &[u16] = &[80, 443, 22, 445, 139, 62078, 8080, 554, 53];
+/// 3389, 8006 and 8443 catch servers and VMs that drop ping.
+const PROBE_PORTS: &[u16] = &[80, 443, 22, 445, 139, 62078, 8080, 554, 53, 3389, 8006, 8443];
 
 const MDNS_TYPES: &[&str] = &[
     "_http._tcp.local.",
@@ -223,7 +224,7 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
     let timeout = Duration::from_millis(p.timeout_ms.clamp(100, 5000));
     // Each host uses one ICMP socket plus one TCP socket per probe port, so
     // the host concurrency is capped to keep the total under ~650 sockets.
-    let concurrency = p.concurrency.clamp(1, 64);
+    let concurrency = p.concurrency.clamp(1, 50);
     let use_icmp = icmp::available(IpAddr::V4(net));
     if !use_icmp {
         ctx.log("ICMP not available; using TCP probes only");
@@ -270,6 +271,10 @@ pub async fn run(p: LanScanParams, ctx: &Ctx) -> Result<LanScanSummary> {
     while !(sweep_done && !mdns_open) {
         tokio::select! {
             next = sweep.next(), if !sweep_done => match next {
+                // Probes aborted by a cancel report "no answer". Counting them
+                // would make a stopped scan look complete, and its unprobed
+                // addresses look free.
+                Some(_) if ctx.is_cancelled() => break,
                 Some((ip, hit, hostname, is_self)) => {
                     done += 1;
                     if let Some((rtt, source)) = hit {
@@ -343,6 +348,21 @@ mod tests {
     fn service_names() {
         assert_eq!(pretty_service("_googlecast._tcp.local."), "googlecast");
         assert_eq!(pretty_service("_ipp._tcp.local."), "ipp");
+    }
+
+    #[tokio::test]
+    async fn cancelled_scan_does_not_count_aborted_probes() {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let ctx = Ctx::new(cancel, |_| {});
+        let params = LanScanParams {
+            cidr: Some("127.0.0.0/30".into()),
+            mdns: false,
+            resolve_names: false,
+            ..Default::default()
+        };
+        let summary = run(params, &ctx).await.unwrap();
+        assert_eq!(summary.scanned, 0);
     }
 
     #[tokio::test]

@@ -142,8 +142,10 @@ useToolQuery('dns', {
             v-model="customIp"
             class="font-mono"
             :placeholder="t('dns.customPlaceholder')"
-            inputmode="decimal"
+            inputmode="url"
             autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
             :disabled="task.running"
           />
         </Field>

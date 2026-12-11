@@ -1,19 +1,30 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useMediaQuery } from '@vueuse/core'
 import StatGrid from '../StatGrid.vue'
 import ResultPanel from './ResultPanel.vue'
+import LanscanFreeList from './LanscanFreeList.vue'
 import EmptyState from '../EmptyState.vue'
 import { Badge } from '@/components/ui/badge'
+import { SegmentedButtons } from '@/components/ui/segmented'
 import { tbl } from './table'
 import type { LanscanItem, LanscanSummary } from '@/lib/ipc'
 import { fmtDuration, fmtMs } from '@/lib/format'
+import { freeIps } from '@/lib/net'
 import { sortByIp } from '@/lib/report'
 
 const props = defineProps<{ items: LanscanItem[]; summary: LanscanSummary | null; running?: boolean }>()
 const { t } = useI18n()
 const wide = useMediaQuery('(min-width: 768px)')
+
+const view = ref<'active' | 'free'>('active')
+const views = computed(() => [
+  { value: 'active' as const, label: t('lanscan.viewActive') },
+  { value: 'free' as const, label: t('lanscan.viewFree') },
+])
+const free = computed(() => (props.summary ? freeIps(props.summary, props.items) : null))
+const nobodyAnswered = computed(() => !props.items.some((i) => !i.isSelf))
 
 const devices = computed(() => sortByIp(props.items))
 const stats = computed(() => {
@@ -30,8 +41,16 @@ const stats = computed(() => {
 
 <template>
   <StatGrid v-if="stats.length" :stats="stats" :title="t('task.summary')" />
-  <ResultPanel v-if="items.length || summary" :title="t('tools.lanscan.name')" :count="items.length">
-    <EmptyState v-if="!items.length && !running" :title="t('lanscan.noDevices')" />
+  <ResultPanel
+    v-if="items.length || summary"
+    :title="t('tools.lanscan.name')"
+    :count="view === 'free' ? free?.length : items.length"
+  >
+    <template #toolbar>
+      <SegmentedButtons v-model="view" :options="views" :label="t('lanscan.view')" />
+    </template>
+    <LanscanFreeList v-if="view === 'free'" :free="free" :running="running" :nobody-answered="nobodyAnswered" />
+    <EmptyState v-else-if="!items.length && !running" :title="t('lanscan.noDevices')" />
     <div v-else-if="wide" class="max-h-[60vh] overflow-auto">
       <table :class="tbl.table">
         <thead>

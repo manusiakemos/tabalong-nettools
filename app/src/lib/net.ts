@@ -66,3 +66,59 @@ export function isCidr(s: string): boolean {
   const p = Number(prefix)
   return (isIpv4(ip) && p <= 32) || (isIpv6(ip) && p <= 128)
 }
+
+const ipv4ToInt = (ip: string) => ip.split('.').reduce((n, o) => n * 256 + Number(o), 0)
+const intToIpv4 = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.')
+
+/**
+ * Host addresses of an IPv4 subnet, same rule as `netinfo::hosts` in netkit:
+ * network and broadcast are left out for /30 and wider. Empty for anything that
+ * is not an IPv4 CIDR of /20 or smaller (the LAN Scan limit).
+ */
+export function ipv4Hosts(cidr: string): string[] {
+  const [ip, p] = cidr.split('/')
+  const prefix = Number(p)
+  if (!isCidr(cidr) || !isIpv4(ip) || prefix < 20) return []
+  const size = 2 ** (32 - prefix)
+  const base = Math.floor(ipv4ToInt(ip) / size) * size
+  const first = prefix >= 31 ? base : base + 1
+  const count = prefix >= 31 ? size : size - 2
+  return Array.from({ length: count }, (_, i) => intToIpv4(first + i))
+}
+
+/**
+ * Addresses of a scanned subnet that did not answer. `null` when the sweep was
+ * stopped early: an address that was not probed is unknown, not free.
+ */
+export function freeIps(summary: { subnet: string; scanned: number }, items: { ip: string }[]): string[] | null {
+  const all = ipv4Hosts(summary.subnet)
+  if (!all.length || summary.scanned < all.length) return null
+  const used = new Set(items.map((i) => i.ip))
+  return all.filter((ip) => !used.has(ip))
+}
+
+export interface IpRange {
+  start: string
+  end: string
+  ips: string[]
+}
+
+/** Groups IPv4 addresses (sorted ascending) into runs of consecutive ones. */
+export function toRanges(ips: string[]): IpRange[] {
+  const ranges: IpRange[] = []
+  for (const ip of ips) {
+    const last = ranges[ranges.length - 1]
+    if (last && ipv4ToInt(ip) === ipv4ToInt(last.end) + 1) {
+      last.end = ip
+      last.ips.push(ip)
+    } else {
+      ranges.push({ start: ip, end: ip, ips: [ip] })
+    }
+  }
+  return ranges
+}
+
+/** ASCII only: the PDF export cannot draw anything outside Latin-1. */
+export function rangeLabel(r: IpRange): string {
+  return r.start === r.end ? r.start : `${r.start} - ${r.end}`
+}

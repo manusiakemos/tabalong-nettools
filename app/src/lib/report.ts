@@ -27,6 +27,7 @@ import type {
   WhoisSummary,
 } from './ipc'
 import { fmtBytes, fmtDateTime, fmtDuration, fmtMs, fmtPct, fmtRate } from './format'
+import { freeIps, rangeLabel, toRanges } from './net'
 
 export interface Report {
   title: string
@@ -225,6 +226,7 @@ function buildToolReport(input: ReportInput): Report {
     case 'lanscan': {
       const items = input.items as LanscanItem[]
       const s = input.summary as LanscanSummary | null
+      const free = s ? freeIps(s, items) : null
       return {
         ...base,
         summary: s
@@ -232,9 +234,13 @@ function buildToolReport(input: ReportInput): Report {
               [t('lanscan.subnet'), s.subnet],
               [t('lanscan.scanned'), String(s.scanned)],
               [t('lanscan.found'), String(s.found)],
+              ...(free ? [[t('lanscan.freeTitle'), String(free.length)] as [string, string]] : []),
               [t('lanscan.elapsed'), fmtDuration(s.elapsedMs)],
             ]
           : [],
+        text: free?.length
+          ? [`${t('lanscan.freeTitle')}:`, ...toRanges(free).map((r) => `  ${rangeLabel(r)}`), t('lanscan.freeNote')].join('\n')
+          : undefined,
         columns: [t('lanscan.ip'), t('lanscan.hostname'), t('lanscan.mac'), t('lanscan.rtt'), t('lanscan.services')],
         rows: sortByIp(items).map((i) => [
           i.isSelf ? `${i.ip} (${t('lanscan.self')})` : i.ip,

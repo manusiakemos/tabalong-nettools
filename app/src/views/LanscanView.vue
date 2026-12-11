@@ -84,7 +84,9 @@ useToolQuery('lanscan', {
           class="font-mono"
           :placeholder="autoCidr || '192.168.1.0/24'"
           autocapitalize="off"
-          inputmode="decimal"
+          autocorrect="off"
+          spellcheck="false"
+          inputmode="url"
           :disabled="task.running"
         />
       </Field>

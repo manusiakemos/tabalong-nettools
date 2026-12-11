@@ -157,8 +157,10 @@ const row = 'flex flex-col gap-3 border-b border-outline-variant px-5 py-5 last:
                 v-model="newResolver"
                 class="font-mono"
                 :placeholder="t('dns.customPlaceholder')"
-                inputmode="decimal"
+                inputmode="url"
                 autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
               />
             </Field>
             <Button type="submit" variant="outline" class="mt-[1.8125rem]" :disabled="!newResolver.trim()">
