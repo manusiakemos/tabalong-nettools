@@ -25,6 +25,10 @@ pub const SETTING_KEYS: &[&str] = &[
     "acceptedTerms",
     "ipFlags",
     "autoUpdate",
+    "aiEnabled",
+    "aiProviders",
+    "aiActive",
+    "aiConsent",
 ];
 
 const SCHEMA: &str = r#"

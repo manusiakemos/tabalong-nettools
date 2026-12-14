@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppMark from './AppMark.vue'
-import { DATA_SCREENS, SETTINGS_SCREEN, TOOLS } from '@/lib/tools'
+import { AI_SCREEN, DATA_SCREENS, SETTINGS_SCREEN, TOOLS } from '@/lib/tools'
+import { useSettingsStore } from '@/stores/settings'
 import { useActivityStore } from '@/stores/activity'
 
 /**
@@ -16,7 +18,10 @@ const activity = useActivityStore()
 const entries = [
   ...TOOLS.map((tool) => ({ key: tool.kind, path: tool.path, icon: tool.icon, label: `tools.${tool.kind}.name`, kind: tool.kind })),
 ]
-const data = DATA_SCREENS.map((s) => ({ key: s.route, path: s.path, icon: s.icon, label: s.key }))
+const settings = useSettingsStore()
+const data = computed(() =>
+  [...(settings.values.aiEnabled ? [AI_SCREEN] : []), ...DATA_SCREENS].map((s) => ({ key: s.route, path: s.path, icon: s.icon, label: s.key })),
+)
 </script>
 
 <template>

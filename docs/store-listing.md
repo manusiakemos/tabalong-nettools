@@ -119,6 +119,14 @@ Satu-satunya data yang keluar dari perangkat selain koneksi alat itu sendiri ada
 negara. Kami menganggapnya bukan data pengguna; bila ragu, nyatakan sebagai berbagi data "Info
 aplikasi dan performa" atau matikan fitur itu secara bawaan di versi mobile.
 
+**Asisten AI (BYOK, sejak 0.2.0):** mati secara bawaan. Bila pengguna menyalakannya dan memasukkan
+kunci API miliknya sendiri, pertanyaan dan konteks yang ia lampirkan dikirim langsung ke penyedia
+pilihannya, dengan persetujuan per penyedia sebelum pengiriman pertama (Apple 5.1.2(i)). Data ini
+dikirim atas tindakan pengguna ke layanan yang ia konfigurasikan sendiri, bukan ke kita. **Perlu
+diputuskan sebelum rilis:** apakah dinyatakan di Data safety Play sebagai "Pesan/konten lain yang
+dibuat pengguna, dibagikan, opsional" dan di App Privacy sebagai "Other User Content, not linked,
+not used for tracking". Rekomendasi: nyatakan, karena lebih aman bagi peninjauan.
+
 ### Google Play: Data safety
 
 - Apakah aplikasi mengumpulkan atau membagikan data pengguna yang diwajibkan? **Tidak**.
@@ -195,10 +203,11 @@ No login or setup is needed; every tool works right after install.
 iOS asks for Local Network permission the first time a tool contacts an address on the local network.
 
 4. External services
-The app has no backend, account system, analytics, advertising, payments, or AI services. Network traffic goes only to the hosts the user enters, plus:
+The app has no backend, account system, analytics, advertising, or payments. Network traffic goes only to the hosts the user enters, plus:
 - DNS resolvers chosen by the user (system resolver by default; 1.1.1.1 or 8.8.8.8 optional).
 - Public whois servers (starting at whois.iana.org) for Whois lookups.
 - api.country.is, only to show a country flag next to public IP addresses. Local addresses are never sent, and the feature can be turned off in Settings.
+- Optional AI assistant (off by default, bring your own key): when the user turns it on in Settings and adds their own API key, questions and the context they choose to attach (terminal output, selected text, or a tool result) are sent directly to the provider the user configured (for example OpenAI, Anthropic, Google Gemini, or a local Ollama server). There is no NetTools server in between. Before the first request to each provider the app shows who will receive the data and asks for permission; nothing is sent if the user declines. Keys are stored in the system keychain.
 
 5. Regional differences
 The app works the same in every region where it is available. It is not offered in France because of encryption export documentation requirements; no feature changes by region.

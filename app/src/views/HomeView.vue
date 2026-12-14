@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { ArrowRight } from 'lucide-vue-next'
 import ListItem from '@/components/ListItem.vue'
 import TaskRowItem from '@/components/TaskRowItem.vue'
-import { DATA_SCREENS, SETTINGS_SCREEN, TOOLS } from '@/lib/tools'
+import { AI_SCREEN, DATA_SCREENS, SETTINGS_SCREEN, TOOLS } from '@/lib/tools'
+import { useSettingsStore } from '@/stores/settings'
 import { useTasksStore } from '@/stores/tasks'
 import { useActivityStore } from '@/stores/activity'
 import { useWindowClass } from '@/composables/useWindowClass'
@@ -13,6 +14,7 @@ const { t } = useI18n()
 const tasks = useTasksStore()
 const activity = useActivityStore()
 const { compact } = useWindowClass()
+const settings = useSettingsStore()
 
 const refresh = () => void tasks.load(50)
 onMounted(refresh)
@@ -79,7 +81,7 @@ watch(() => tasks.version, refresh)
     <section v-if="compact" class="flex flex-col gap-2">
       <h2 class="section-label px-2">{{ t('nav.data') }}</h2>
       <ul class="overflow-hidden rounded-lg bg-surface-container">
-        <li v-for="s in [...DATA_SCREENS, SETTINGS_SCREEN]" :key="s.route">
+        <li v-for="s in [...(settings.values.aiEnabled ? [AI_SCREEN] : []), ...DATA_SCREENS, SETTINGS_SCREEN]" :key="s.route">
           <ListItem :to="s.path" :icon="s.icon" :headline="t(s.key)" chevron />
         </li>
       </ul>

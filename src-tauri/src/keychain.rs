@@ -1,4 +1,4 @@
-//! Saved SSH secrets in the OS credential store: Keychain (macOS, iOS),
+//! Saved SSH secrets and AI API keys in the OS credential store: Keychain (macOS, iOS),
 //! Credential Manager (Windows) and the Keystore-backed store (Android).
 //! Other platforms (Linux, only used for CI) have no store, and saving is
 //! reported as unavailable.
@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 const SERVICE: &str = "id.go.tabalongkab.nettools.ssh";
+/// AI provider API keys: account = provider id, value = JSON `{ key, origin }`.
+const AI_SERVICE: &str = "id.go.tabalongkab.nettools.ai";
 
 /// What is stored per credential, as one JSON string.
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -63,15 +65,19 @@ fn platform_store() -> keyring_core::Result<Option<std::sync::Arc<keyring_core::
 }
 
 fn entry(id: &str) -> Result<keyring_core::Entry, String> {
+    entry_in(SERVICE, id)
+}
+
+fn entry_in(service: &str, id: &str) -> Result<keyring_core::Entry, String> {
     // iOS: readable only while unlocked, and never in backups or iCloud Keychain.
     #[cfg(target_os = "ios")]
     let entry = keyring_core::Entry::new_with_modifiers(
-        SERVICE,
+        service,
         id,
         &std::collections::HashMap::from([("access-policy", "when-unlocked-this-device-only")]),
     );
     #[cfg(not(target_os = "ios"))]
-    let entry = keyring_core::Entry::new(SERVICE, id);
+    let entry = keyring_core::Entry::new(service, id);
     entry.map_err(|e| format!("keychain: {e}"))
 }
 
@@ -93,6 +99,28 @@ pub fn get(id: &str) -> Result<Secret, String> {
 /// Deletes the secret; a missing entry is not an error.
 pub fn delete(id: &str) -> Result<(), String> {
     match entry(id)?.delete_credential() {
+        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("keychain: {e}")),
+    }
+}
+
+pub fn ai_put(id: &str, key: &str) -> Result<(), String> {
+    entry_in(AI_SERVICE, id)?
+        .set_password(key)
+        .map_err(|e| format!("keychain: {e}"))
+}
+
+/// `None` when no key is stored for this provider.
+pub fn ai_get(id: &str) -> Result<Option<String>, String> {
+    match entry_in(AI_SERVICE, id)?.get_password() {
+        Ok(k) => Ok(Some(k)),
+        Err(keyring_core::Error::NoEntry) => Ok(None),
+        Err(e) => Err(format!("keychain: {e}")),
+    }
+}
+
+pub fn ai_delete(id: &str) -> Result<(), String> {
+    match entry_in(AI_SERVICE, id)?.delete_credential() {
         Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
         Err(e) => Err(format!("keychain: {e}")),
     }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, FileUp, Folder, LoaderCircle, Maximize2, Minimize2, Plug, SquareTerminal, Unplug } from 'lucide-vue-next'
+import { ChevronDown, FileUp, Folder, LoaderCircle, Maximize2, Minimize2, Plug, Sparkles, SquareTerminal, Unplug, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -17,16 +17,21 @@ import ResultActions from '@/components/ResultActions.vue'
 import TerminalPanel from '@/components/TerminalPanel.vue'
 import HostKeyDialog from '@/components/ssh/HostKeyDialog.vue'
 import SftpBrowser from '@/components/ssh/SftpBrowser.vue'
+import AiChat from '@/components/ai/AiChat.vue'
+import AiSheet from '@/components/ai/AiSheet.vue'
 import { useTask } from '@/composables/useTask'
 import { useToolQuery } from '@/composables/useToolQuery'
 import { useFullscreen } from '@/composables/useFullscreen'
-import { pickKeyFile, saveFile } from '@/lib/files'
+import { useWindowClass } from '@/composables/useWindowClass'
+import { SSH_CONTEXT_MAX, isRisky, terminalSafe, type AiContextSource, type AiMsg } from '@/lib/ai'
+import { copyText, pickKeyFile, saveFile } from '@/lib/files'
 import { errorMessage, fileStamp, fmtDuration, stripAnsi } from '@/lib/format'
 import { intOr } from '@/lib/num'
 import { buildReport } from '@/lib/report'
 import { sshHostkeyReply, type HostKeyPrompt, type SshAuth, type SshAuthMethod, type SshSecret } from '@/lib/ipc'
 import { useSshStore } from '@/stores/ssh'
 import { useUiStore } from '@/stores/ui'
+import { useAiStore } from '@/stores/ai'
 
 const { t } = useI18n()
 const ui = useUiStore()
@@ -129,6 +134,88 @@ watch(fullscreen.active, () => {
   if (tab.value === 'terminal') void nextTick(() => terminal.value?.focus())
 })
 
+// ---------- AI assistant ----------
+
+const ai = useAiStore()
+const { expanded } = useWindowClass()
+const aiOpen = ref(false)
+/** chat history for this session, kept while the panel or sheet is closed */
+const aiHistory = reactive<AiMsg[]>([])
+/** bumped (throttled) when output or the selection changes, so the context chips update */
+const aiTick = ref(0)
+let aiTickTimer = 0
+
+function bumpAiTick() {
+  if (!aiOpen.value || aiTickTimer) return
+  aiTickTimer = window.setTimeout(() => {
+    aiTickTimer = 0
+    aiTick.value++
+  }, 800)
+}
+
+const aiContexts = computed<AiContextSource[]>(() => [
+  {
+    id: 'selection',
+    label: t('ai.ctxSelection'),
+    get: () => (aiTick.value, terminal.value?.selection() ?? ''),
+    max: SSH_CONTEXT_MAX,
+    once: true,
+  },
+  {
+    id: 'output',
+    label: t('ai.ctxOutput'),
+    // the end of the transcript only: stripping the whole log on every update is wasteful
+    get: () => (aiTick.value, stripAnsi(transcript.slice(-SSH_CONTEXT_MAX * 2))),
+    max: SSH_CONTEXT_MAX,
+    fromEnd: true,
+    // may hold secrets printed on screen: sent with one question, then the user opts in again
+    once: true,
+  },
+])
+
+watch(aiOpen, (o) => {
+  if (o) aiTick.value++
+})
+
+const aiSuggestions = computed(() => [t('ai.sshSuggest1'), t('ai.sshSuggest2'), t('ai.sshSuggest3')])
+
+watch(
+  () => task.running,
+  (running) => {
+    if (running) return
+    aiOpen.value = false
+    aiHistory.splice(0)
+  },
+)
+
+/** Types a suggested command into the terminal; Enter stays with the user. */
+async function insertCommand(raw: string) {
+  const cmd = terminalSafe(raw)
+  if (!task.running || !connected.value || !cmd) return
+  const multi = cmd.includes('\n')
+  // Without bracketed paste every line but the last would run at once: copy instead.
+  if (multi && !terminal.value?.bracketedPaste()) {
+    await copyText(cmd)
+    ui.toast(t('ai.multiCopied'))
+    return
+  }
+  const risky = isRisky(cmd)
+  if (multi || risky) {
+    const ok = await ui.confirm({
+      title: risky ? t('ai.riskyTitle') : t('ai.multiTitle'),
+      description: risky ? t('ai.riskyBody') : t('ai.multiBody'),
+      code: cmd,
+      confirmLabel: t('ai.insert'),
+      destructive: risky,
+    })
+    if (!ok) return
+  }
+  tab.value = 'terminal'
+  if (!expanded.value) aiOpen.value = false
+  await nextTick()
+  terminal.value?.paste(cmd)
+}
+
 /** Esc leaves fullscreen from the Files tab; in the terminal it belongs to the remote program. */
 function onEscape(e: KeyboardEvent) {
   if (!fullscreen.active.value || tab.value !== 'files' || e.defaultPrevented) return
@@ -222,6 +309,7 @@ function connect() {
         onOutput: (bytes) => {
           tm.write(bytes)
           transcript += decoder.decode(bytes, { stream: true })
+          bumpAiTick()
         },
         onFinished: (f) => {
           clearSecrets()
@@ -394,6 +482,18 @@ const tabBtn = (active: boolean) =>
         </button>
       </div>
       <Button
+        v-if="ai.ready"
+        size="icon-sm"
+        :variant="aiOpen ? 'default' : 'ghost'"
+        :aria-pressed="aiOpen"
+        :disabled="!connected"
+        :title="t('ai.sshAssistant')"
+        :aria-label="t('ai.sshAssistant')"
+        @click="aiOpen = !aiOpen"
+      >
+        <Sparkles />
+      </Button>
+      <Button
         size="icon-sm"
         variant="ghost"
         :aria-pressed="fullscreen.active.value"
@@ -533,20 +633,68 @@ const tabBtn = (active: boolean) =>
 
     <TaskNotice v-if="task.status === 'error'" :status="task.status" :error="task.error" />
 
-    <!-- Terminal stays mounted while the Files tab is shown -->
-    <div v-show="tab === 'terminal' || !task.running" class="flex min-h-0 flex-1 flex-col">
-      <TerminalPanel
-        ref="terminal"
-        :active="task.running && connected"
-        :label="task.running ? task.target : t('ssh.idle')"
-        :can-save-log="connectedOnce"
-        :idle-text="t('ssh.idle')"
-        @data="onData"
-        @resize="onResize"
-        @save-log="saveLog"
-      />
+    <div class="flex min-h-0 flex-1 gap-3">
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+        <!-- Terminal stays mounted while the Files tab is shown -->
+        <div v-show="tab === 'terminal' || !task.running" class="flex min-h-0 flex-1 flex-col">
+          <TerminalPanel
+            ref="terminal"
+            :active="task.running && connected"
+            :label="task.running ? task.target : t('ssh.idle')"
+            :can-save-log="connectedOnce"
+            :idle-text="t('ssh.idle')"
+            @data="onData"
+            @resize="onResize"
+            @save-log="saveLog"
+            @selection-change="bumpAiTick"
+          />
+        </div>
+        <SftpBrowser v-if="task.running" v-show="tab === 'files'" :task-id="task.taskId" :active="connected" />
+      </div>
+
+      <!-- AI assistant: side panel on wide windows (kept mounted so a running answer survives tab switches) -->
+      <aside
+        v-if="ai.ready && task.running && expanded"
+        v-show="aiOpen"
+        class="flex w-[22rem] shrink-0 flex-col gap-3 rounded-lg bg-surface-container p-4"
+        :aria-label="t('ai.sshAssistant')"
+      >
+        <div class="flex items-center gap-2">
+          <Sparkles class="size-4" :stroke-width="1.7" />
+          <span class="flex-1 text-sm font-medium">{{ t('ai.sshAssistant') }}</span>
+          <button
+            type="button"
+            class="state-layer tap inline-flex items-center justify-center rounded-full text-on-surface-variant medium:min-h-9 medium:min-w-9"
+            :aria-label="t('common.close')"
+            @click="aiOpen = false"
+          >
+            <X class="size-4" />
+          </button>
+        </div>
+        <AiChat
+          mode="ssh"
+          :host="task.target"
+          :contexts="aiContexts"
+          :suggestions="aiSuggestions"
+          :history="aiHistory"
+          can-insert
+          @insert="insertCommand"
+        />
+      </aside>
     </div>
-    <SftpBrowser v-if="task.running" v-show="tab === 'files'" :task-id="task.taskId" :active="connected" />
+    <AiSheet
+      v-if="ai.ready && task.running && !expanded"
+      v-model:open="aiOpen"
+      :title="t('ai.sshAssistant')"
+      :description="task.target"
+      mode="ssh"
+      :host="task.target"
+      :contexts="aiContexts"
+      :suggestions="aiSuggestions"
+      :history="aiHistory"
+      can-insert
+      @insert="insertCommand"
+    />
 
     <StatGrid v-if="stats.length && !task.running" :stats="stats" :title="t('task.summary')" />
     <ResultActions

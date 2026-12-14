@@ -31,6 +31,7 @@ const emit = defineEmits<{
   data: [data: string]
   resize: [cols: number, rows: number]
   saveLog: []
+  selectionChange: []
 }>()
 
 const { t } = useI18n()
@@ -95,6 +96,7 @@ onMounted(async () => {
   t0.loadAddon(fit)
   t0.open(termEl.value)
   t0.onData((data) => send(data))
+  t0.onSelectionChange(() => emit('selectionChange'))
   term.value = t0
   t0.writeln(`\x1b[90m${props.idleText}\x1b[0m`)
   refit()
@@ -185,6 +187,18 @@ defineExpose({
   /** red error line */
   error: (line: string) => term.value?.writeln(`\r\n\x1b[31m${line}\x1b[0m`),
   reset: () => term.value?.reset(),
+  /** the remote shell asked for bracketed paste (pasted lines wait for Enter) */
+  bracketedPaste: (): boolean => term.value?.modes.bracketedPasteMode ?? false,
+  /** selected text, if any */
+  selection: (): string => term.value?.getSelection() ?? '',
+  /**
+   * Types text as a paste: xterm turns newlines into CR and wraps it in
+   * bracketed-paste markers when the remote shell asked for them.
+   */
+  paste: (text: string) => {
+    term.value?.paste(text)
+    term.value?.focus()
+  },
   focus: () => term.value?.focus(),
   /** fit now and return the size to send on connect */
   size: (): { cols: number; rows: number } => {

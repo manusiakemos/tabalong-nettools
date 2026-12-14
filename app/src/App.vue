@@ -28,6 +28,7 @@ const keepAlive = [
   'HttpbenchView',
   'ServersView',
   'TasksView',
+  'AiView',
 ]
 </script>
 
