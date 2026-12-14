@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onDeactivated, ref } from 'vue'
+import { onActivated, onBeforeUnmount, onDeactivated, ref } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { isTauri } from '@/lib/ipc'
 import { isDesktop } from '@/lib/platform'
@@ -13,6 +13,8 @@ import { isDesktop } from '@/lib/platform'
  */
 export function useFullscreen() {
   const active = ref(false)
+  /** the screen is shown (KeepAlive keeps hidden screens alive) */
+  let shown = true
   const native = isTauri() && isDesktop()
   /** we turned the native window fullscreen and must undo it */
   let ownsNative = false
@@ -73,7 +75,7 @@ export function useFullscreen() {
   /** Only listens while `enabled()` is true (e.g. a session is open). */
   function bindShortcut(enabled: () => boolean) {
     const onKey = (e: KeyboardEvent) => {
-      if (!enabled()) return
+      if (!shown || !enabled()) return
       const hit = isMac ? e.key.toLowerCase() === 'f' && e.metaKey && e.ctrlKey : e.key === 'F11'
       if (!hit) return
       e.preventDefault()
@@ -84,7 +86,11 @@ export function useFullscreen() {
     onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
   }
 
-  onDeactivated(exit)
+  onActivated(() => (shown = true))
+  onDeactivated(() => {
+    shown = false
+    exit()
+  })
   onBeforeUnmount(() => {
     exit()
     unlistenResize?.()
