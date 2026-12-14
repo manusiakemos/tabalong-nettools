@@ -219,4 +219,4 @@ None. The app is free, with no purchases, subscriptions, or ads.
   ditolak karena kewenangan, pindahkan ke akun organisasi (mitigasi di PRD).
 - Tangkapan layar: Play minimal 2 per jenis perangkat; App Store untuk iPhone 6,9" saja (aplikasi iOS
   hanya untuk iPhone, `TARGETED_DEVICE_FAMILY = 1`; di iPad berjalan dalam mode kompatibilitas). Gambar aplikasi di repo situs (`src/assets/app/`) bisa dipakai sebagai dasar.
-- Ikon 512 x 512 (Play) dan feature graphic 1024 x 500 (Play) dari `app-icon-mobile.svg` (full-bleed; Play menambahkan sudut membulat sendiri).
+- Ikon 512 x 512 (Play) dan feature graphic 1024 x 500 (Play) ada di `store-assets/` (`play-icon-512.png`, `feature-graphic-1024x500.png`). Ikon dirender dari `app-icon-mobile.svg` (full-bleed; Play menambahkan sudut membulat sendiri). Ulangi dengan `store-assets/render.sh` bila SVG berubah; feature graphic memakai font Google Sans Flex.
