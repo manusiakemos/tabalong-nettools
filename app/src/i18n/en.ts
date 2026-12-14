@@ -643,7 +643,11 @@ const en: typeof id = {
     riskyTitle: 'Risky command',
     riskyBody: 'This command can change or delete data, stop services, or cut off your access. Read it before you press Enter.',
     multiTitle: 'Insert several lines?',
-    multiBody: 'In shells without bracketed paste, every line except the last runs right away.',
+    multiBody: 'This shell accepts a whole paste: the lines run only after you press Enter.',
+    multiCopied: 'This shell would run every line at once, so the commands were copied to the clipboard. Paste and run them one by one.',
+    stopped: 'Stopped.',
+    cutShort: 'The provider cut the answer short ({reason}).',
+    emptyAnswer: 'The provider sent no answer. Check the model and base URL in Settings.',
   },
 }
 

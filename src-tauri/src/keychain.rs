@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 const SERVICE: &str = "id.go.tabalongkab.nettools.ssh";
-/// AI provider API keys: account = provider id, value = the key itself.
+/// AI provider API keys: account = provider id, value = JSON `{ key, origin }`.
 const AI_SERVICE: &str = "id.go.tabalongkab.nettools.ai";
 
 /// What is stored per credential, as one JSON string.

@@ -15,8 +15,8 @@ const ui = useUiStore()
 
 const parts = computed(() => segments(props.content))
 
-async function copy(code: string) {
-  await copyText(cleanCommand(code))
+async function copy(code: string, lang: string) {
+  await copyText(isShell(lang) ? cleanCommand(code) : code)
   ui.toast(t('common.copied'), 'success')
 }
 
@@ -37,7 +37,7 @@ const btn =
             {{ t('ai.risky') }}
           </span>
           <div class="ml-auto flex items-center">
-            <button type="button" :class="btn" :disabled="p.open" :aria-label="t('common.copy')" @click="copy(p.code)">
+            <button type="button" :class="btn" :disabled="p.open" :aria-label="t('common.copy')" @click="copy(p.code, p.lang)">
               <Copy class="size-3.5" />
               {{ t('common.copy') }}
             </button>

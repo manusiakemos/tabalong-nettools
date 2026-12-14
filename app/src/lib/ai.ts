@@ -32,6 +32,8 @@ export interface AiMsg {
   /** labels of the attached context */
   attached: string[]
   error?: string
+  /** shown under an answer that stopped early or came back empty */
+  notice?: string
 }
 
 /** Upper bounds for context attached to a question (characters). */
@@ -102,26 +104,34 @@ export type Segment = { type: 'text'; html: string } | { type: 'code'; lang: str
  */
 export function segments(src: string): Segment[] {
   const out: Segment[] = []
-  const fence = /^(`{3,}|~{3,})[ \t]*([\w+#.-]*)[^\n]*\n/gm
+  // Fences may be indented (inside list items); the body is dedented by the same amount.
+  const fence = /^([ \t]*)(`{3,}|~{3,})[ \t]*([\w+#.-]*)[^\n]*\n/gm
   let pos = 0
   let m: RegExpExecArray | null
   while ((m = fence.exec(src))) {
     if (m.index > pos) pushText(out, src.slice(pos, m.index))
-    const marker = m[1]
+    const indent = m[1].length
+    const marker = m[2]
     const bodyStart = m.index + m[0].length
-    const close = new RegExp(`^${marker[0] === '`' ? '`' : '~'}{${marker.length},}[ \\t]*$`, 'm')
+    const close = new RegExp(`^[ \\t]*${marker[0] === '`' ? '`' : '~'}{${marker.length},}[ \\t]*$`, 'm')
     const rest = src.slice(bodyStart)
     const c = close.exec(rest)
-    if (!c) {
-      out.push({ type: 'code', lang: m[2], code: rest.replace(/\n$/, ''), open: true })
-      return out
-    }
-    out.push({ type: 'code', lang: m[2], code: rest.slice(0, c.index).replace(/\n$/, ''), open: false })
+    const body = (c ? rest.slice(0, c.index) : rest).replace(/\n$/, '')
+    out.push({ type: 'code', lang: m[3], code: dedent(body, indent), open: !c })
+    if (!c) return out
     pos = bodyStart + c.index + c[0].length
     fence.lastIndex = pos
   }
   if (pos < src.length) pushText(out, src.slice(pos))
   return out
+}
+
+function dedent(text: string, n: number): string {
+  if (!n) return text
+  return text
+    .split('\n')
+    .map((l) => l.replace(new RegExp(`^[ \\t]{0,${n}}`), ''))
+    .join('\n')
 }
 
 function pushText(out: Segment[], text: string) {
@@ -136,12 +146,30 @@ export function isShell(lang: string): boolean {
   return SHELL_LANGS.has(lang.toLowerCase())
 }
 
-/** Drops `$ ` / `# ` prompts that models sometimes copy into commands. */
+/**
+ * Drops shell prompts (`$ `, `PS C:\> `) that models sometimes copy into
+ * commands, but only when every line has one. `#` is never touched: it is a
+ * comment (or a root prompt that cannot be told apart from one).
+ */
 export function cleanCommand(code: string): string {
-  return code
-    .split('\n')
-    .map((l) => l.replace(/^\s*(?:\$|#|PS [^>]*>)\s+(?=\S)/, ''))
-    .join('\n')
+  const lines = code.replace(/\r\n?/g, '\n').split('\n')
+  const prompt = /^\s*(?:\$|PS [^>\n]*>)\s+(?=\S)/
+  const filled = lines.filter((l) => l.trim())
+  const text = filled.length && filled.every((l) => prompt.test(l)) ? lines.map((l) => l.replace(prompt, '')).join('\n') : lines.join('\n')
+  return text.trim()
+}
+
+/**
+ * Makes text safe to type into a terminal: CR/LF become LF, tabs become
+ * spaces (no completion), and every other control character is removed, so
+ * model output cannot press Enter, Ctrl-C or end a bracketed paste by itself.
+ */
+export function terminalSafe(text: string): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/\t/g, '  ')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '')
     .trim()
 }
 
@@ -171,4 +199,11 @@ const RISKY: RegExp[] = [
 /** Commands that change, delete or can lock the user out. */
 export function isRisky(cmd: string): boolean {
   return RISKY.some((r) => r.test(cmd))
+}
+
+/** Stop reasons that mean the answer is incomplete (per provider). */
+const CUT_SHORT = new Set(['length', 'max_tokens', 'MAX_TOKENS', 'content_filter', 'SAFETY', 'RECITATION', 'refusal', 'PROHIBITED_CONTENT', 'BLOCKLIST'])
+
+export function isCutShort(reason: string | null): boolean {
+  return !!reason && CUT_SHORT.has(reason)
 }

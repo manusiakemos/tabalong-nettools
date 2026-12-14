@@ -629,16 +629,17 @@ export type AiEvent =
 
 const providerArg = (p: AiProvider) => ({ id: p.id, kind: p.kind, baseUrl: p.baseUrl, model: p.model })
 
-export function aiKeySet(providerId: string, key: string): Promise<void> {
-  return invoke<void>('ai_key_set', { providerId, key })
+/** The key is bound to the origin of `baseUrl`; it is never sent anywhere else. */
+export function aiKeySet(providerId: string, key: string, baseUrl: string): Promise<void> {
+  return invoke<void>('ai_key_set', { providerId, key, baseUrl })
 }
 
 export function aiKeyDelete(providerId: string): Promise<void> {
   return invoke<void>('ai_key_delete', { providerId })
 }
 
-export function aiKeyHas(providerId: string): Promise<boolean> {
-  return invoke<boolean>('ai_key_has', { providerId })
+export function aiKeyHas(providerId: string, baseUrl: string): Promise<boolean> {
+  return invoke<boolean>('ai_key_has', { providerId, baseUrl })
 }
 
 export function aiModels(provider: AiProvider): Promise<string[]> {

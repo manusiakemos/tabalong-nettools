@@ -48,6 +48,15 @@ export const AI_PRESETS: AiPreset[] = [
   { id: 'custom', label: 'OpenAI-compatible', kind: 'openai', baseUrl: 'https://', modelHint: 'model', keyRequired: false },
 ]
 
+/** scheme://host:port, as the backend binds keys to it */
+export function originOf(url: string): string {
+  try {
+    return new URL(url.trim()).origin
+  } catch {
+    return url
+  }
+}
+
 export function hostOf(url: string): string {
   try {
     return new URL(url).host
@@ -57,8 +66,8 @@ export function hostOf(url: string): string {
 }
 
 export interface AiStream {
-  /** resolves when the answer is complete (rejects on error) */
-  done: Promise<void>
+  /** resolves with the stop reason when the answer is complete (rejects on error) */
+  done: Promise<string | null>
   cancel: () => void
 }
 
@@ -82,7 +91,7 @@ export const useAiStore = defineStore('ai', () => {
     if (!isTauri()) return
     if (keychain.value === null) keychain.value = await keychainAvailable().catch(() => false)
     const out: Record<string, boolean> = {}
-    for (const p of providers.value) out[p.id] = await aiKeyHas(p.id).catch(() => false)
+    for (const p of providers.value) out[p.id] = await aiKeyHas(p.id, p.baseUrl).catch(() => false)
     hasKey.value = out
   }
 
@@ -96,11 +105,15 @@ export const useAiStore = defineStore('ai', () => {
       baseUrl: p.baseUrl.trim().replace(/\/+$/, ''),
       model: p.model.trim(),
     }
-    if (key !== undefined) {
-      await aiKeySet(profile.id, key)
-      hasKey.value = { ...hasKey.value, [profile.id]: key.trim().length > 0 }
-    }
     const old = providers.value.find((x) => x.id === profile.id)
+    if (key !== undefined) {
+      await aiKeySet(profile.id, key, profile.baseUrl)
+      hasKey.value = { ...hasKey.value, [profile.id]: key.trim().length > 0 }
+    } else if (old && originOf(old.baseUrl) !== originOf(profile.baseUrl)) {
+      // The backend would refuse the old key for the new address anyway: drop it.
+      await aiKeyDelete(profile.id).catch(() => {})
+      hasKey.value = { ...hasKey.value, [profile.id]: false }
+    }
     const list = isNew ? [...providers.value, profile] : providers.value.map((x) => (x.id === profile.id ? profile : x))
     await settings.set('aiProviders', list)
     // A changed endpoint is a different recipient: ask again before sending.
@@ -153,24 +166,30 @@ export const useAiStore = defineStore('ai', () => {
    * Streams an answer from the active provider. Asks for consent first;
    * returns null when the user declined.
    */
-  async function ask(system: string, messages: AiChatMessage[], onDelta: (text: string) => void): Promise<AiStream | null> {
+  async function ask(
+    system: string,
+    messages: AiChatMessage[],
+    onDelta: (text: string) => void,
+    /** the caller gave up (Stop, closed sheet) while consent or the invoke was pending */
+    aborted: () => boolean = () => false,
+  ): Promise<AiStream | null> {
     const p = active.value
     if (!p) throw new Error(t('ai.noProvider'))
-    if (!(await ensureConsent(p))) return null
+    if (!(await ensureConsent(p)) || aborted()) return null
 
     let requestId: string | null = null
     let cancelled = false
-    let settle!: { resolve: () => void; reject: (e: Error) => void }
-    const done = new Promise<void>((resolve, reject) => (settle = { resolve, reject }))
+    let settle!: { resolve: (reason: string | null) => void; reject: (e: Error) => void }
+    const done = new Promise<string | null>((resolve, reject) => (settle = { resolve, reject }))
     const channel = new Channel<AiEvent>()
     channel.onmessage = (ev) => {
       if (ev.type === 'delta') onDelta(ev.text)
-      else if (ev.type === 'done') settle.resolve()
+      else if (ev.type === 'done') settle.resolve(ev.stopReason)
       else settle.reject(new Error(ev.message))
     }
     try {
       requestId = await aiChat(p, system, messages, channel)
-      if (cancelled) void aiCancel(requestId)
+      if (cancelled || aborted()) void aiCancel(requestId)
     } catch (e) {
       settle.reject(e instanceof Error ? e : new Error(String(e)))
     }

@@ -23,7 +23,8 @@ import { useTask } from '@/composables/useTask'
 import { useToolQuery } from '@/composables/useToolQuery'
 import { useFullscreen } from '@/composables/useFullscreen'
 import { useWindowClass } from '@/composables/useWindowClass'
-import { SSH_CONTEXT_MAX, isRisky, type AiContextSource, type AiMsg } from '@/lib/ai'
+import { SSH_CONTEXT_MAX, isRisky, terminalSafe, type AiContextSource, type AiMsg } from '@/lib/ai'
+import { copyText } from '@/lib/files'
 import { pickKeyFile, saveFile } from '@/lib/files'
 import { errorMessage, fileStamp, fmtDuration, stripAnsi } from '@/lib/format'
 import { intOr } from '@/lib/num'
@@ -168,6 +169,8 @@ const aiContexts = computed<AiContextSource[]>(() => [
     get: () => (aiTick.value, stripAnsi(transcript.slice(-SSH_CONTEXT_MAX * 2))),
     max: SSH_CONTEXT_MAX,
     fromEnd: true,
+    // may hold secrets printed on screen: sent with one question, then the user opts in again
+    once: true,
   },
 ])
 
@@ -187,14 +190,22 @@ watch(
 )
 
 /** Types a suggested command into the terminal; Enter stays with the user. */
-async function insertCommand(cmd: string) {
+async function insertCommand(raw: string) {
+  const cmd = terminalSafe(raw)
   if (!task.running || !connected.value || !cmd) return
   const multi = cmd.includes('\n')
+  // Without bracketed paste every line but the last would run at once: copy instead.
+  if (multi && !terminal.value?.bracketedPaste()) {
+    await copyText(cmd)
+    ui.toast(t('ai.multiCopied'))
+    return
+  }
   const risky = isRisky(cmd)
   if (multi || risky) {
     const ok = await ui.confirm({
       title: risky ? t('ai.riskyTitle') : t('ai.multiTitle'),
-      description: `${risky ? t('ai.riskyBody') : t('ai.multiBody')}\n\n${cmd}`,
+      description: risky ? t('ai.riskyBody') : t('ai.multiBody'),
+      code: cmd,
       confirmLabel: t('ai.insert'),
       destructive: risky,
     })

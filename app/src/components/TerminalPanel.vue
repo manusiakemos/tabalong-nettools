@@ -187,6 +187,8 @@ defineExpose({
   /** red error line */
   error: (line: string) => term.value?.writeln(`\r\n\x1b[31m${line}\x1b[0m`),
   reset: () => term.value?.reset(),
+  /** the remote shell asked for bracketed paste (pasted lines wait for Enter) */
+  bracketedPaste: (): boolean => term.value?.modes.bracketedPasteMode ?? false,
   /** selected text, if any */
   selection: (): string => term.value?.getSelection() ?? '',
   /**

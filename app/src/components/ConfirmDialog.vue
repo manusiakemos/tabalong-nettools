@@ -22,6 +22,10 @@ const open = computed({
         <DialogTitle>{{ ui.confirmReq?.title ?? t('confirm.title') }}</DialogTitle>
         <DialogDescription>{{ ui.confirmReq?.description }}</DialogDescription>
       </DialogHeader>
+      <pre
+        v-if="ui.confirmReq?.code"
+        class="max-h-48 overflow-auto rounded-md bg-terminal px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-terminal-fg"
+      >{{ ui.confirmReq.code }}</pre>
       <DialogFooter>
         <Button variant="outline" @click="ui.settleConfirm(false)">{{ ui.confirmReq?.cancelLabel ?? t('common.cancel') }}</Button>
         <Button :variant="ui.confirmReq?.destructive ? 'destructive' : 'default'" @click="ui.settleConfirm(true)">

@@ -7,7 +7,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Chip } from '@/components/ui/chip'
 import EmptyState from '@/components/EmptyState.vue'
 import AiMessage from './AiMessage.vue'
-import { head, systemPrompt, tail, withContext, type AiContextSource, type AiMode, type AiMsg } from '@/lib/ai'
+import { head, isCutShort, systemPrompt, tail, withContext, type AiContextSource, type AiMode, type AiMsg } from '@/lib/ai'
 import { errorMessage } from '@/lib/format'
 import type { AiChatMessage } from '@/lib/ipc'
 import { useAiStore, type AiStream } from '@/stores/ai'
@@ -41,6 +41,8 @@ const busy = ref(false)
 const on = reactive<Record<string, boolean>>({})
 const scroller = ref<HTMLElement | null>(null)
 let current: AiStream | null = null
+/** Stop was pressed (or the chat closed) before the request id was known */
+let aborted = false
 
 watch(
   () => props.contexts,
@@ -70,6 +72,7 @@ async function send(text?: string) {
     if (c.once) on[c.id] = false
   }
   input.value = ''
+  aborted = false
   messages.push({ role: 'user', content, display: question, attached })
   const answer = reactive<AiMsg>({ role: 'assistant', content: '', display: '', attached: [] })
   messages.push(answer)
@@ -82,17 +85,25 @@ async function send(text?: string) {
     .slice(-MAX_HISTORY)
     .map((m) => ({ role: m.role, content: m.content }))
   try {
-    current = await ai.ask(systemPrompt(props.mode, { host: props.host }), history, (delta) => {
-      answer.content += delta
-      scrollDown()
-    })
+    current = await ai.ask(
+      systemPrompt(props.mode, { host: props.host }),
+      history,
+      (delta) => {
+        answer.content += delta
+        scrollDown()
+      },
+      () => aborted,
+    )
     if (!current) {
-      // consent declined: drop the question
+      // consent declined or stopped before sending: drop the question
       messages.splice(-2, 2)
-      input.value = question
+      if (!aborted) input.value = question
       return
     }
-    await current.done
+    const reason = await current.done
+    if (reason === 'cancelled') answer.notice = t('ai.stopped')
+    else if (isCutShort(reason)) answer.notice = t('ai.cutShort', { reason })
+    else if (!answer.content.trim()) answer.notice = t('ai.emptyAnswer')
   } catch (e) {
     answer.error = errorMessage(e)
   } finally {
@@ -103,6 +114,7 @@ async function send(text?: string) {
 }
 
 function stop() {
+  aborted = true
   current?.cancel()
 }
 
@@ -169,6 +181,7 @@ defineExpose({ send, clear })
               :can-insert="canInsert"
               @insert="(cmd) => emit('insert', cmd)"
             />
+            <p v-if="m.notice && !m.error" class="mt-1 px-1 text-xs text-on-surface-variant">{{ m.notice }}</p>
             <p v-if="m.error" role="alert" class="mt-2 flex gap-2 rounded-md bg-surface-container px-3 py-2 text-sm">
               <span class="mt-1.5 size-2 shrink-0 rounded-full bg-accent-red" aria-hidden="true" />
               <span class="font-mono text-xs break-words">{{ m.error }}</span>

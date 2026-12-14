@@ -641,6 +641,10 @@ export default {
     riskyTitle: 'Perintah berisiko',
     riskyBody: 'Perintah ini bisa mengubah atau menghapus data, menghentikan layanan, atau memutus akses Anda. Baca dulu sebelum menekan Enter.',
     multiTitle: 'Sisipkan beberapa baris?',
-    multiBody: 'Di shell yang tidak mendukung bracketed paste, setiap baris kecuali yang terakhir langsung dijalankan.',
+    multiBody: 'Shell ini menerima paste utuh: baris-baris ini baru dijalankan setelah Anda menekan Enter.',
+    multiCopied: 'Shell ini akan langsung menjalankan setiap baris, jadi perintah disalin ke papan klip. Tempel dan jalankan satu per satu.',
+    stopped: 'Dihentikan.',
+    cutShort: 'Jawaban terpotong oleh penyedia ({reason}).',
+    emptyAnswer: 'Penyedia tidak mengirim jawaban. Periksa model dan base URL di Pengaturan.',
   },
 }

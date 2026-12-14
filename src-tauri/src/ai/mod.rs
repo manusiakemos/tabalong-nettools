@@ -73,6 +73,27 @@ pub struct ChatMessage {
     pub content: String,
 }
 
+/// A key and the origin it was entered for. A key is only ever sent to that
+/// origin, so a changed base URL (or a caller passing another one) cannot
+/// redirect it somewhere else.
+#[derive(Clone, Serialize, Deserialize)]
+struct StoredKey {
+    key: String,
+    origin: String,
+}
+
+impl std::fmt::Debug for StoredKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "StoredKey({})", self.origin)
+    }
+}
+
+/// `https://api.openai.com` (scheme, host and port) of a base URL.
+fn origin_of(base_url: &str) -> Result<String, String> {
+    let url = reqwest::Url::parse(base_url.trim()).map_err(|_| "the base URL is not a valid URL".to_string())?;
+    Ok(url.origin().ascii_serialization())
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AiEvent {
@@ -84,7 +105,7 @@ pub enum AiEvent {
 pub struct AiState {
     keychain: bool,
     /// keys for this run only, when there is no keychain
-    memory_keys: Mutex<HashMap<String, String>>,
+    memory_keys: Mutex<HashMap<String, StoredKey>>,
     running: Arc<Mutex<HashMap<String, CancellationToken>>>,
     client: Result<reqwest::Client, String>,
 }
@@ -103,7 +124,7 @@ impl AiState {
         self.running.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn memory(&self) -> MutexGuard<'_, HashMap<String, String>> {
+    fn memory(&self) -> MutexGuard<'_, HashMap<String, StoredKey>> {
         self.memory_keys.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -149,22 +170,63 @@ pub fn validate_base_url(raw: &str) -> Result<(), String> {
     }
     match url.scheme() {
         "https" => Ok(()),
-        "http" if is_local_host(host) => Ok(()),
-        "http" => Err("use https, or http only for a server on this device or the local network".into()),
+        // Host names are resolved and checked again before each request (`check_plain_http`).
+        "http" => match host_ip(host) {
+            Some(ip) if !is_local_ip(ip) => Err(PLAIN_HTTP_ERR.into()),
+            _ => Ok(()),
+        },
         _ => Err("the base URL must start with https://".into()),
     }
 }
 
-fn is_local_host(host: &str) -> bool {
-    let h = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
-    if h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") || h.ends_with(".lan") {
-        return true;
+const PLAIN_HTTP_ERR: &str = "use https, or http only for a server on this device or the local network";
+
+fn host_ip(host: &str) -> Option<IpAddr> {
+    host.trim_start_matches('[').trim_end_matches(']').parse().ok()
+}
+
+fn is_local_name(host: &str) -> bool {
+    let h = host.to_ascii_lowercase();
+    h == "localhost" || h.ends_with(".localhost")
+}
+
+fn is_local_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || is_cgnat(ip.octets()),
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(v4) => is_local_ip(IpAddr::V4(v4)),
+            None => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+        },
     }
-    match h.parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || is_cgnat(ip.octets()),
-        Ok(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
-        Err(_) => false,
+}
+
+/// Plain HTTP carries the key in clear text: allowed only when the host
+/// resolves to this device or the local network (Ollama on `gpu.local`, ...).
+async fn check_plain_http(base_url: &str) -> Result<(), String> {
+    let url = reqwest::Url::parse(base_url.trim()).map_err(|_| "the base URL is not a valid URL".to_string())?;
+    if url.scheme() != "http" {
+        return Ok(());
     }
+    let host = url.host_str().unwrap_or_default().to_string();
+    if is_local_name(&host) {
+        return Ok(());
+    }
+    if let Some(ip) = host_ip(&host) {
+        return if is_local_ip(ip) {
+            Ok(())
+        } else {
+            Err(PLAIN_HTTP_ERR.into())
+        };
+    }
+    let port = url.port_or_known_default().unwrap_or(80);
+    let addrs: Vec<_> = tokio::net::lookup_host((host.as_str(), port))
+        .await
+        .map_err(|_| format!("could not resolve {host}"))?
+        .collect();
+    if addrs.is_empty() || addrs.iter().any(|a| !is_local_ip(a.ip())) {
+        return Err(PLAIN_HTTP_ERR.into());
+    }
+    Ok(())
 }
 
 /// 100.64.0.0/10, used by Tailscale and other overlay networks.
@@ -188,8 +250,7 @@ fn validate_provider(p: &Provider) -> Result<(), String> {
     validate_base_url(&p.base_url)
 }
 
-/// Reads the stored key; `Ok(None)` = none saved.
-async fn read_key(state: &AppState, provider_id: &str) -> Result<Option<String>, String> {
+async fn read_stored(state: &AppState, provider_id: &str) -> Result<Option<StoredKey>, String> {
     if let Some(k) = state.ai.memory().get(provider_id).cloned() {
         return Ok(Some(k));
     }
@@ -197,13 +258,29 @@ async fn read_key(state: &AppState, provider_id: &str) -> Result<Option<String>,
         return Ok(None);
     }
     let id = provider_id.to_string();
-    tauri::async_runtime::spawn_blocking(move || keychain::ai_get(&id))
+    let raw = tauri::async_runtime::spawn_blocking(move || keychain::ai_get(&id))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    // An unreadable entry is treated as missing: the user enters the key again.
+    Ok(raw.and_then(|r| serde_json::from_str::<StoredKey>(&r).ok()))
+}
+
+/// The key for this provider, only if it was saved for the same origin.
+async fn read_key(state: &AppState, provider_id: &str, base_url: &str) -> Result<Option<String>, String> {
+    let origin = origin_of(base_url)?;
+    Ok(read_stored(state, provider_id)
+        .await?
+        .filter(|k| k.origin == origin)
+        .map(|k| k.key))
 }
 
 async fn require_key(state: &AppState, p: &Provider) -> Result<Option<String>, String> {
-    let key = read_key(state, &p.id).await?;
+    if let Some(stored) = read_stored(state, &p.id).await?
+        && stored.origin != origin_of(&p.base_url)?
+    {
+        return Err("the base URL changed since the API key was saved; enter the key again in Settings > AI".into());
+    }
+    let key = read_key(state, &p.id, &p.base_url).await?;
     if key.is_none() && p.kind != Kind::Openai {
         return Err("no API key is saved for this provider; add it in Settings > AI".into());
     }
@@ -272,7 +349,12 @@ fn request_error(e: &reqwest::Error) -> String {
 
 /// Saves (or, with an empty key, removes) the API key of a provider.
 #[tauri::command]
-pub async fn ai_key_set(state: State<'_, AppState>, provider_id: String, key: String) -> Result<(), String> {
+pub async fn ai_key_set(
+    state: State<'_, AppState>,
+    provider_id: String,
+    key: String,
+    base_url: String,
+) -> Result<(), String> {
     let key = key.trim().to_string();
     if provider_id.trim().is_empty() {
         return Err("invalid provider id".into());
@@ -283,12 +365,18 @@ pub async fn ai_key_set(state: State<'_, AppState>, provider_id: String, key: St
     if key.is_empty() {
         return ai_key_delete(state, provider_id).await;
     }
+    validate_base_url(&base_url)?;
+    let stored = StoredKey {
+        key,
+        origin: origin_of(&base_url)?,
+    };
     if !state.ai.keychain {
-        state.ai.memory().insert(provider_id, key);
+        state.ai.memory().insert(provider_id, stored);
         return Ok(());
     }
     let id = provider_id.clone();
-    tauri::async_runtime::spawn_blocking(move || keychain::ai_put(&id, &key))
+    let json = serde_json::to_string(&stored).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || keychain::ai_put(&id, &json))
         .await
         .map_err(|e| e.to_string())??;
     state.ai.memory().remove(&provider_id);
@@ -306,15 +394,17 @@ pub async fn ai_key_delete(state: State<'_, AppState>, provider_id: String) -> R
         .map_err(|e| e.to_string())?
 }
 
+/// Whether a key is saved for this provider and base URL origin.
 #[tauri::command]
-pub async fn ai_key_has(state: State<'_, AppState>, provider_id: String) -> Result<bool, String> {
-    Ok(read_key(&state, &provider_id).await?.is_some())
+pub async fn ai_key_has(state: State<'_, AppState>, provider_id: String, base_url: String) -> Result<bool, String> {
+    Ok(read_key(&state, &provider_id, &base_url).await?.is_some())
 }
 
 /// Lists the models the key can use; doubles as the connection test.
 #[tauri::command]
 pub async fn ai_models(state: State<'_, AppState>, provider: Provider) -> Result<Vec<String>, String> {
     validate_provider(&provider)?;
+    check_plain_http(&provider.base_url).await?;
     let key = require_key(&state, &provider).await?;
     let client = state.ai.client()?;
     let req = providers::models_request(&provider, key.as_deref());
@@ -355,6 +445,7 @@ pub async fn ai_chat(
     if size > MAX_INPUT_CHARS {
         return Err("the conversation is too long; start a new chat".into());
     }
+    check_plain_http(&provider.base_url).await?;
     let key = require_key(&state, &provider).await?;
     let client = state.ai.client()?;
     let req = providers::chat_request(&provider, key.as_deref(), &system, &messages);
@@ -395,6 +486,20 @@ async fn stream(
     let mut resp = build(client, req, true).send().await.map_err(|e| request_error(&e))?;
     if !resp.status().is_success() {
         return Err(http_error(resp).await);
+    }
+    let is_sse = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.to_ascii_lowercase().starts_with("text/event-stream"));
+    if !is_sse {
+        // e.g. a base URL that points at a web page, or a server that ignores `stream`
+        let body = read_capped(resp, MAX_ERROR_BODY).await.unwrap_or_default();
+        let detail = serde_json::from_slice::<Value>(&body)
+            .ok()
+            .and_then(|v| providers::error_message(&v))
+            .unwrap_or_else(|| "check the base URL and the API type".into());
+        return Err(format!("the AI server did not send a streamed answer: {detail}"));
     }
     let mut decoder = sse::SseDecoder::default();
     let mut stop: Option<String> = None;
@@ -448,11 +553,32 @@ mod tests {
         assert!(validate_base_url("http://[::1]:11434/v1").is_ok());
         assert!(validate_base_url("http://100.101.1.2:11434/v1").is_ok());
         assert!(validate_base_url("http://gpu.local:11434/v1").is_ok());
-        assert!(validate_base_url("http://api.example.com/v1").is_err());
+        assert!(validate_base_url("http://[::ffff:8.8.8.8]/v1").is_err());
         assert!(validate_base_url("http://8.8.8.8/v1").is_err());
         assert!(validate_base_url("ftp://x/v1").is_err());
         assert!(validate_base_url("https://user:pw@api.example.com").is_err());
         assert!(validate_base_url("not a url").is_err());
+    }
+
+    #[tokio::test]
+    async fn plain_http_needs_a_local_address() {
+        assert!(check_plain_http("https://api.example.com/v1").await.is_ok());
+        assert!(check_plain_http("http://localhost:11434/v1").await.is_ok());
+        assert!(check_plain_http("http://10.0.0.5:11434/v1").await.is_ok());
+        assert!(check_plain_http("http://8.8.8.8/v1").await.is_err());
+    }
+
+    #[test]
+    fn key_origin() {
+        assert_eq!(
+            origin_of("https://api.openai.com/v1/").unwrap(),
+            "https://api.openai.com"
+        );
+        assert_eq!(origin_of("http://10.0.0.5:11434/v1").unwrap(), "http://10.0.0.5:11434");
+        assert_ne!(
+            origin_of("https://evil.example/v1").unwrap(),
+            origin_of("https://api.openai.com/v1").unwrap()
+        );
     }
 
     #[test]

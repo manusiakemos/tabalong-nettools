@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import Field from '@/components/Field.vue'
 import { aiModels, type AiKind, type AiProvider } from '@/lib/ipc'
 import { errorMessage } from '@/lib/format'
-import { AI_PRESETS, useAiStore } from '@/stores/ai'
+import { AI_PRESETS, originOf, useAiStore } from '@/stores/ai'
 import { useUiStore } from '@/stores/ui'
 
 /**
@@ -30,10 +30,15 @@ const saving = ref(false)
 const loadingModels = ref(false)
 /** provider id the key was saved under during this dialog (model list before the first save) */
 let draftId = ''
+/** origin the draft was last saved with */
+let savedOrigin = ''
 
 const editing = computed(() => !!props.provider?.id)
 const preset = computed(() => AI_PRESETS.find((p) => p.id === form.preset) ?? AI_PRESETS[AI_PRESETS.length - 1])
-const keyStored = computed(() => editing.value && !!ai.hasKey[props.provider!.id])
+/** A stored key only counts for the address it was saved for. */
+const keyStored = computed(
+  () => editing.value && !!ai.hasKey[props.provider!.id] && originOf(props.provider!.baseUrl) === originOf(form.baseUrl),
+)
 const keyRequired = computed(() => form.kind !== 'openai' || preset.value.keyRequired)
 
 watch(open, (o) => {
@@ -43,6 +48,7 @@ watch(open, (o) => {
   }
   const p = props.provider
   draftId = p?.id ?? ''
+  savedOrigin = p ? originOf(p.baseUrl) : ''
   models.value = []
   error.value = null
   if (p) {
@@ -69,7 +75,7 @@ function validate(): boolean {
     error.value = t('ai.baseUrlInvalid')
     return false
   }
-  if (keyRequired.value && !form.key.trim() && !keyStored.value && !(draftId && ai.hasKey[draftId])) {
+  if (keyRequired.value && !form.key.trim() && !keyStored.value && !(draftId && ai.hasKey[draftId] && savedOrigin === originOf(form.baseUrl))) {
     error.value = t('ai.keyRequired')
     return false
   }
@@ -100,6 +106,7 @@ async function persist(requireModel: boolean): Promise<AiProvider> {
   const key = form.key.trim() ? form.key : undefined
   const saved = await ai.saveProvider(draft(), key)
   draftId = saved.id
+  savedOrigin = originOf(saved.baseUrl)
   form.key = ''
   return saved
 }

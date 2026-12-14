@@ -10,6 +10,8 @@ export interface Toast {
 export interface ConfirmRequest {
   title: string
   description?: string
+  /** shown verbatim in a monospace block (e.g. a command) */
+  code?: string
   confirmLabel?: string
   cancelLabel?: string
   destructive?: boolean

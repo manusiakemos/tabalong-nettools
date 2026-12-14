@@ -95,8 +95,29 @@ pub fn parse_models(kind: Kind, body: &Value) -> Vec<String> {
     out
 }
 
+/// Starts with a user turn and alternates roles: Anthropic and Gemini reject
+/// anything else. Consecutive turns of one role (a failed answer in between)
+/// are joined.
+pub fn normalize(messages: &[ChatMessage]) -> Vec<ChatMessage> {
+    let mut out: Vec<ChatMessage> = Vec::with_capacity(messages.len());
+    for m in messages.iter().skip_while(|m| m.role != Role::User) {
+        if m.content.trim().is_empty() {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if last.role == m.role => {
+                last.content.push_str("\n\n");
+                last.content.push_str(&m.content);
+            }
+            _ => out.push(m.clone()),
+        }
+    }
+    out
+}
+
 /// Streaming chat request.
 pub fn chat_request(p: &Provider, key: Option<&str>, system: &str, messages: &[ChatMessage]) -> HttpRequest {
+    let messages = &normalize(messages)[..];
     let model = p.model.trim();
     let mut headers = auth_headers(p, key);
     headers.push(("accept", "text/event-stream".into()));
@@ -377,6 +398,25 @@ mod tests {
             parse_event(Kind::Gemini, "", r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#),
             vec![Piece::Error("the request was blocked by the provider (SAFETY)".into())]
         );
+    }
+
+    #[test]
+    fn normalizes_turns() {
+        let m = |role, c: &str| ChatMessage {
+            role,
+            content: c.into(),
+        };
+        let out = normalize(&[
+            m(Role::Assistant, "old"),
+            m(Role::User, "a"),
+            m(Role::User, "b"),
+            m(Role::Assistant, ""),
+            m(Role::Assistant, "c"),
+        ]);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].role, Role::User);
+        assert_eq!(out[0].content, "a\n\nb");
+        assert_eq!(out[1].content, "c");
     }
 
     #[test]
