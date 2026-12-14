@@ -63,13 +63,18 @@ async function send(text?: string) {
   if (!question || busy.value || !ai.ready) return
   let content = question
   const attached: string[] = []
+  /** `once` contexts switched off by this send, restored if the question is dropped */
+  const consumed: string[] = []
   for (const c of available.value) {
     if (!on[c.id]) continue
     const raw = c.get()
     const part = c.fromEnd ? tail(raw, c.max) : head(raw, c.max)
     content = withContext(content, c.label, part.text, part.cut)
     attached.push(c.label)
-    if (c.once) on[c.id] = false
+    if (c.once) {
+      on[c.id] = false
+      consumed.push(c.id)
+    }
   }
   input.value = ''
   aborted = false
@@ -97,6 +102,7 @@ async function send(text?: string) {
     if (!current) {
       // consent declined or stopped before sending: drop the question
       messages.splice(-2, 2)
+      for (const id of consumed) on[id] = true
       if (!aborted) input.value = question
       return
     }

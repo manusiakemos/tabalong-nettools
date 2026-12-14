@@ -152,6 +152,8 @@ fn build_client() -> Result<reqwest::Client, String> {
         // between two reads: models can think for a while before the first token
         .read_timeout(Duration::from_secs(120))
         .redirect(reqwest::redirect::Policy::none())
+        // straight to the provider: no system proxy sees the key or local traffic
+        .no_proxy()
         .user_agent(concat!("TabalongNetTools/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("HTTP client setup failed: {e}"))
