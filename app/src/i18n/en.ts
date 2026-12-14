@@ -238,6 +238,8 @@ const en: typeof id = {
   },
   ssh: {
     connect: 'Connect',
+    fullscreen: 'Full screen',
+    exitFullscreen: 'Exit full screen',
     disconnect: 'Disconnect',
     connecting: 'Connecting to {target}...',
     connected: 'Connected',

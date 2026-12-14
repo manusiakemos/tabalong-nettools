@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, FileUp, Folder, LoaderCircle, Plug, SquareTerminal, Unplug } from 'lucide-vue-next'
+import { ChevronDown, FileUp, Folder, LoaderCircle, Maximize2, Minimize2, Plug, SquareTerminal, Unplug } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -19,6 +19,7 @@ import HostKeyDialog from '@/components/ssh/HostKeyDialog.vue'
 import SftpBrowser from '@/components/ssh/SftpBrowser.vue'
 import { useTask } from '@/composables/useTask'
 import { useToolQuery } from '@/composables/useToolQuery'
+import { useFullscreen } from '@/composables/useFullscreen'
 import { pickKeyFile, saveFile } from '@/lib/files'
 import { errorMessage, fileStamp, fmtDuration, stripAnsi } from '@/lib/format'
 import { intOr } from '@/lib/num'
@@ -111,6 +112,29 @@ let transcript = ''
 watch(tab, (v) => {
   if (v === 'terminal') void nextTick(() => terminal.value?.refit())
 })
+
+// ---------- fullscreen ----------
+
+const fullscreen = useFullscreen()
+fullscreen.bindShortcut(() => task.running)
+
+// The session view covers the window; the terminal refits through its ResizeObserver.
+watch(
+  () => task.running,
+  (running) => {
+    if (!running) fullscreen.exit()
+  },
+)
+watch(fullscreen.active, () => {
+  if (tab.value === 'terminal') void nextTick(() => terminal.value?.focus())
+})
+
+/** Esc leaves fullscreen from the Files tab; in the terminal it belongs to the remote program. */
+function onEscape(e: KeyboardEvent) {
+  if (!fullscreen.active.value || tab.value !== 'files' || e.defaultPrevented) return
+  if (document.querySelector('[role="dialog"]')) return
+  fullscreen.exit()
+}
 
 function onData(data: string) {
   if (!task.running) return
@@ -321,14 +345,26 @@ useToolQuery('ssh', {
   },
 })
 
+/** Covers the whole window, above the nav rail and top bar; dialogs (z-50) stay on top. */
+const fullscreenClass =
+  'fixed inset-0 z-40 overflow-y-auto overscroll-contain bg-surface pt-[max(0.5rem,env(safe-area-inset-top))] pr-[max(0.5rem,env(safe-area-inset-right))] pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] medium:gap-2'
+
 const tabBtn = (active: boolean) =>
   active ? 'bg-surface text-on-surface shadow-sm' : 'text-on-surface-variant hover:bg-state-hover hover:text-on-surface'
 </script>
 
 <template>
-  <div class="mx-auto flex h-full w-full max-w-5xl flex-col gap-3 p-4 medium:p-6">
+  <div
+    class="flex flex-col gap-3"
+    :class="fullscreen.active.value ? fullscreenClass : 'mx-auto h-full w-full max-w-5xl p-4 medium:p-6'"
+    @keydown.esc="onEscape"
+  >
     <!-- Connected: condensed bar -->
-    <section v-if="task.running" class="flex flex-wrap items-center gap-3 rounded-lg bg-surface-container px-4 py-3 medium:px-6">
+    <section
+      v-if="task.running"
+      class="flex flex-wrap items-center gap-3 rounded-lg bg-surface-container"
+      :class="fullscreen.active.value ? 'px-3 py-2' : 'px-4 py-3 medium:px-6'"
+    >
       <span class="size-2 shrink-0 rounded-full" :class="connected ? 'bg-accent-green' : 'bg-accent-yellow'" aria-hidden="true" />
       <span class="min-w-0 flex-1 truncate font-mono text-sm">{{ task.target }}</span>
       <!-- Antigravity `.tabs` -->
@@ -357,6 +393,17 @@ const tabBtn = (active: boolean) =>
           {{ t('ssh.tabFiles') }}
         </button>
       </div>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        :aria-pressed="fullscreen.active.value"
+        :title="`${fullscreen.active.value ? t('ssh.exitFullscreen') : t('ssh.fullscreen')} (${fullscreen.shortcut})`"
+        :aria-label="fullscreen.active.value ? t('ssh.exitFullscreen') : t('ssh.fullscreen')"
+        @click="fullscreen.toggle"
+      >
+        <Minimize2 v-if="fullscreen.active.value" />
+        <Maximize2 v-else />
+      </Button>
       <Button size="sm" :disabled="task.stopping" @click="toggleConnect">
         <LoaderCircle v-if="task.stopping" class="animate-spin" />
         <Unplug v-else />

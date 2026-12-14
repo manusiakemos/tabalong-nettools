@@ -236,6 +236,8 @@ export default {
   },
   ssh: {
     connect: 'Sambung',
+    fullscreen: 'Layar penuh',
+    exitFullscreen: 'Keluar dari layar penuh',
     disconnect: 'Putus',
     connecting: 'Menyambung ke {target}...',
     connected: 'Tersambung',
