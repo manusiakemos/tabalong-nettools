@@ -1,3 +1,4 @@
+mod ai;
 mod db;
 mod keychain;
 mod ssh;
@@ -30,6 +31,7 @@ struct AppState {
     db: Mutex<Connection>,
     tasks: Mutex<HashMap<String, Running>>,
     ssh: ssh::SshState,
+    ai: ai::AiState,
 }
 
 impl AppState {
@@ -421,6 +423,7 @@ pub fn run() {
                 db: Mutex::new(conn),
                 tasks: Mutex::new(HashMap::new()),
                 ssh: ssh::SshState::new(keychain),
+                ai: ai::AiState::new(keychain),
             });
             Ok(())
         })
@@ -456,6 +459,12 @@ pub fn run() {
             ssh::sftp_download,
             ssh::sftp_upload,
             ssh::sftp_cancel,
+            ai::ai_key_set,
+            ai::ai_key_delete,
+            ai::ai_key_has,
+            ai::ai_models,
+            ai::ai_chat,
+            ai::ai_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tabalong NetTools");

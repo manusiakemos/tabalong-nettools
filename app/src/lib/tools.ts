@@ -1,5 +1,5 @@
 import type { Component } from 'vue'
-import { Activity, FileSearch, Gauge, Globe, History, KeyRound, Network, Radar, Route, Server, Settings, SquareTerminal } from 'lucide-vue-next'
+import { Activity, FileSearch, Gauge, Globe, History, KeyRound, Network, Radar, Route, Server, Settings, Sparkles, SquareTerminal } from 'lucide-vue-next'
 import type { TaskKind } from './ipc'
 import { isDesktop } from './platform'
 
@@ -37,5 +37,8 @@ export const DATA_SCREENS = [
   { route: 'servers', path: '/servers', icon: Server, key: 'nav.servers' },
   { route: 'tasks', path: '/tasks', icon: History, key: 'nav.tasks' },
 ] as const
+
+/** Listed only while the AI assistant is turned on. */
+export const AI_SCREEN = { route: 'ai', path: '/ai', icon: Sparkles, key: 'nav.ai' } as const
 
 export const SETTINGS_SCREEN = { route: 'settings', path: '/settings', icon: Settings, key: 'nav.settings' } as const

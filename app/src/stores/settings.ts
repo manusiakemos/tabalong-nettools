@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { reactive, ref, watch } from 'vue'
-import { isTauri, settingSet, settingsGet } from '@/lib/ipc'
+import { isTauri, settingSet, settingsGet, type AiProvider } from '@/lib/ipc'
 import { setLocale, type Locale } from '@/i18n'
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -20,6 +20,13 @@ export interface Settings {
   ipFlags: boolean
   /** Desktop: check for a new version at most once a day (default on) */
   autoUpdate: boolean
+  /** AI assistant (bring your own key); off until the user turns it on */
+  aiEnabled: boolean
+  aiProviders: AiProvider[]
+  /** id of the provider in use */
+  aiActive: string
+  /** provider ids the user agreed to send data to */
+  aiConsent: string[]
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -34,9 +41,35 @@ export const DEFAULT_SETTINGS: Settings = {
   acceptedTerms: false,
   ipFlags: true,
   autoUpdate: true,
+  aiEnabled: false,
+  aiProviders: [],
+  aiActive: '',
+  aiConsent: [],
 }
 
 const LS_KEY = 'nettools.settings.dev'
+
+function jsonArray(v: string | undefined): unknown[] | undefined {
+  if (!v) return undefined
+  try {
+    const arr = JSON.parse(v)
+    return Array.isArray(arr) ? arr : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function isAiProvider(x: unknown): x is AiProvider {
+  const p = x as AiProvider
+  return (
+    !!p &&
+    typeof p.id === 'string' &&
+    typeof p.label === 'string' &&
+    (p.kind === 'openai' || p.kind === 'anthropic' || p.kind === 'gemini') &&
+    typeof p.baseUrl === 'string' &&
+    typeof p.model === 'string'
+  )
+}
 
 function parse(raw: Record<string, string>): Partial<Settings> {
   const out: Partial<Settings> = {}
@@ -63,18 +96,22 @@ function parse(raw: Record<string, string>): Partial<Settings> {
   // Missing key = on; only an explicit "0" turns it off.
   out.ipFlags = raw.ipFlags !== '0'
   out.autoUpdate = raw.autoUpdate !== '0'
+  out.aiEnabled = raw.aiEnabled === '1'
+  out.aiProviders = jsonArray(raw.aiProviders)?.filter(isAiProvider)
+  out.aiConsent = jsonArray(raw.aiConsent)?.filter((x): x is string => typeof x === 'string')
+  if (raw.aiActive) out.aiActive = raw.aiActive
   for (const k of Object.keys(out) as (keyof Settings)[]) if (out[k] === undefined) delete out[k]
   return out
 }
 
 function serialize<K extends keyof Settings>(key: K, value: Settings[K]): string {
-  if (key === 'customResolvers') return JSON.stringify(value)
-  if (key === 'acceptedTerms' || key === 'ipFlags' || key === 'autoUpdate') return value ? '1' : '0'
+  if (key === 'customResolvers' || key === 'aiProviders' || key === 'aiConsent') return JSON.stringify(value)
+  if (key === 'acceptedTerms' || key === 'ipFlags' || key === 'autoUpdate' || key === 'aiEnabled') return value ? '1' : '0'
   return String(value)
 }
 
 export const useSettingsStore = defineStore('settings', () => {
-  const values = reactive<Settings>({ ...DEFAULT_SETTINGS, customResolvers: [] })
+  const values = reactive<Settings>({ ...DEFAULT_SETTINGS, customResolvers: [], aiProviders: [], aiConsent: [] })
   const loaded = ref(false)
   const systemDark = ref(window.matchMedia('(prefers-color-scheme: dark)').matches)
 

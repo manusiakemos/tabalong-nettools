@@ -5018,7 +5018,9 @@ dependencies = [
  "keyring-core",
  "netkit",
  "objc2",
+ "reqwest",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",
@@ -5033,6 +5035,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "uuid",
+ "webpki-roots",
  "windows-native-keyring-store",
 ]
 

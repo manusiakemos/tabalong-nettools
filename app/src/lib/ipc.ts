@@ -603,3 +603,52 @@ export const sftpDownload = (taskId: string, remotePath: string, localPath: stri
 export const sftpUpload = (taskId: string, localPath: string, remotePath: string, onProgress: Channel<TransferEvent>) =>
   invoke<string>('sftp_upload', { taskId, localPath, remotePath, onProgress })
 export const sftpCancel = (transferId: string) => invoke<void>('sftp_cancel', { transferId })
+
+// ---------- AI (BYOK, docs/ipc.md "AI") ----------
+
+export type AiKind = 'openai' | 'anthropic' | 'gemini'
+
+/** Provider profile, stored in settings (`aiProviders`). The key lives in the keychain. */
+export interface AiProvider {
+  id: string
+  label: string
+  kind: AiKind
+  baseUrl: string
+  model: string
+}
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export type AiEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'done'; stopReason: string | null }
+  | { type: 'error'; message: string }
+
+const providerArg = (p: AiProvider) => ({ id: p.id, kind: p.kind, baseUrl: p.baseUrl, model: p.model })
+
+export function aiKeySet(providerId: string, key: string): Promise<void> {
+  return invoke<void>('ai_key_set', { providerId, key })
+}
+
+export function aiKeyDelete(providerId: string): Promise<void> {
+  return invoke<void>('ai_key_delete', { providerId })
+}
+
+export function aiKeyHas(providerId: string): Promise<boolean> {
+  return invoke<boolean>('ai_key_has', { providerId })
+}
+
+export function aiModels(provider: AiProvider): Promise<string[]> {
+  return invoke<string[]>('ai_models', { provider: providerArg(provider) })
+}
+
+export function aiChat(provider: AiProvider, system: string, messages: AiChatMessage[], onEvent: Channel<AiEvent>): Promise<string> {
+  return invoke<string>('ai_chat', { provider: providerArg(provider), system, messages, onEvent })
+}
+
+export function aiCancel(requestId: string): Promise<void> {
+  return invoke<void>('ai_cancel', { requestId })
+}

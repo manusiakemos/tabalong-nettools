@@ -45,6 +45,7 @@ const routes: RouteRecordRaw[] = [
     beforeEnter: () => (isDesktop() ? true : { path: '/' }),
   },
   { path: '/servers', name: 'servers', component: () => import('./views/ServersView.vue'), meta: { title: 'nav.servers', parent: '/' } },
+  { path: '/ai', name: 'ai', component: () => import('./views/AiView.vue'), meta: { title: 'nav.ai', parent: '/' } },
   { path: '/tasks', name: 'tasks', component: () => import('./views/TasksView.vue'), meta: { title: 'nav.tasks', parent: '/' } },
   {
     path: '/tasks/:id',

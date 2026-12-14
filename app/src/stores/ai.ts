@@ -1,0 +1,187 @@
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import { Channel } from '@tauri-apps/api/core'
+import { i18n } from '@/i18n'
+import {
+  aiCancel,
+  aiChat,
+  aiKeyDelete,
+  aiKeyHas,
+  aiKeySet,
+  isTauri,
+  keychainAvailable,
+  type AiChatMessage,
+  type AiEvent,
+  type AiKind,
+  type AiProvider,
+} from '@/lib/ipc'
+import { useSettingsStore } from './settings'
+import { useUiStore } from './ui'
+
+export interface AiPreset {
+  id: string
+  label: string
+  kind: AiKind
+  baseUrl: string
+  /** shown as the model placeholder */
+  modelHint: string
+  keyRequired: boolean
+}
+
+/** Starting points for a new provider; every field stays editable. */
+export const AI_PRESETS: AiPreset[] = [
+  { id: 'openai', label: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1', modelHint: 'gpt-…', keyRequired: true },
+  { id: 'anthropic', label: 'Anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', modelHint: 'claude-…', keyRequired: true },
+  {
+    id: 'gemini',
+    label: 'Google Gemini',
+    kind: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    modelHint: 'gemini-…',
+    keyRequired: true,
+  },
+  { id: 'openrouter', label: 'OpenRouter', kind: 'openai', baseUrl: 'https://openrouter.ai/api/v1', modelHint: 'vendor/model', keyRequired: true },
+  { id: 'groq', label: 'Groq', kind: 'openai', baseUrl: 'https://api.groq.com/openai/v1', modelHint: 'llama-…', keyRequired: true },
+  { id: 'deepseek', label: 'DeepSeek', kind: 'openai', baseUrl: 'https://api.deepseek.com/v1', modelHint: 'deepseek-…', keyRequired: true },
+  { id: 'ollama', label: 'Ollama', kind: 'openai', baseUrl: 'http://localhost:11434/v1', modelHint: 'llama3.2', keyRequired: false },
+  { id: 'lmstudio', label: 'LM Studio', kind: 'openai', baseUrl: 'http://localhost:1234/v1', modelHint: 'local-model', keyRequired: false },
+  { id: 'custom', label: 'OpenAI-compatible', kind: 'openai', baseUrl: 'https://', modelHint: 'model', keyRequired: false },
+]
+
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
+export interface AiStream {
+  /** resolves when the answer is complete (rejects on error) */
+  done: Promise<void>
+  cancel: () => void
+}
+
+/** BYOK AI: provider profiles (settings), keys (keychain, via the backend) and streaming chat. */
+export const useAiStore = defineStore('ai', () => {
+  const settings = useSettingsStore()
+  const ui = useUiStore()
+  const t = (key: string, named?: Record<string, unknown>) => (named ? i18n.global.t(key, named) : i18n.global.t(key))
+
+  /** provider id -> a key is stored */
+  const hasKey = ref<Record<string, boolean>>({})
+  /** null until checked */
+  const keychain = ref<boolean | null>(null)
+
+  const providers = computed(() => settings.values.aiProviders)
+  const active = computed(() => providers.value.find((p) => p.id === settings.values.aiActive) ?? providers.value[0] ?? null)
+  /** AI is on and a provider with a model is configured */
+  const ready = computed(() => isTauri() && settings.values.aiEnabled && !!active.value?.model.trim())
+
+  async function refreshKeys() {
+    if (!isTauri()) return
+    if (keychain.value === null) keychain.value = await keychainAvailable().catch(() => false)
+    const out: Record<string, boolean> = {}
+    for (const p of providers.value) out[p.id] = await aiKeyHas(p.id).catch(() => false)
+    hasKey.value = out
+  }
+
+  /** Creates or updates a profile. `key`: undefined keeps the stored key, '' removes it. */
+  async function saveProvider(p: AiProvider, key?: string) {
+    const isNew = !p.id
+    const profile: AiProvider = {
+      ...p,
+      id: p.id || crypto.randomUUID(),
+      label: p.label.trim() || hostOf(p.baseUrl),
+      baseUrl: p.baseUrl.trim().replace(/\/+$/, ''),
+      model: p.model.trim(),
+    }
+    if (key !== undefined) {
+      await aiKeySet(profile.id, key)
+      hasKey.value = { ...hasKey.value, [profile.id]: key.trim().length > 0 }
+    }
+    const old = providers.value.find((x) => x.id === profile.id)
+    const list = isNew ? [...providers.value, profile] : providers.value.map((x) => (x.id === profile.id ? profile : x))
+    await settings.set('aiProviders', list)
+    // A changed endpoint is a different recipient: ask again before sending.
+    if (old && hostOf(old.baseUrl) !== hostOf(profile.baseUrl)) await revokeConsent(profile.id)
+    if (isNew && (!settings.values.aiActive || !providers.value.some((x) => x.id === settings.values.aiActive))) {
+      await settings.set('aiActive', profile.id)
+    }
+    return profile
+  }
+
+  async function deleteProvider(id: string) {
+    await aiKeyDelete(id).catch(() => {})
+    await settings.set(
+      'aiProviders',
+      providers.value.filter((p) => p.id !== id),
+    )
+    await revokeConsent(id)
+    const rest = { ...hasKey.value }
+    delete rest[id]
+    hasKey.value = rest
+    if (settings.values.aiActive === id) await settings.set('aiActive', providers.value[0]?.id ?? '')
+  }
+
+  async function setActive(id: string) {
+    await settings.set('aiActive', id)
+  }
+
+  async function revokeConsent(id: string) {
+    if (settings.values.aiConsent.includes(id)) {
+      await settings.set(
+        'aiConsent',
+        settings.values.aiConsent.filter((x) => x !== id),
+      )
+    }
+  }
+
+  /** Asks once per provider before anything is sent to it. */
+  async function ensureConsent(p: AiProvider): Promise<boolean> {
+    if (settings.values.aiConsent.includes(p.id)) return true
+    const ok = await ui.confirm({
+      title: t('ai.consentTitle', { name: p.label }),
+      description: t('ai.consentBody', { host: hostOf(p.baseUrl) }),
+      confirmLabel: t('ai.consentAccept'),
+    })
+    if (ok) await settings.set('aiConsent', [...settings.values.aiConsent, p.id])
+    return ok
+  }
+
+  /**
+   * Streams an answer from the active provider. Asks for consent first;
+   * returns null when the user declined.
+   */
+  async function ask(system: string, messages: AiChatMessage[], onDelta: (text: string) => void): Promise<AiStream | null> {
+    const p = active.value
+    if (!p) throw new Error(t('ai.noProvider'))
+    if (!(await ensureConsent(p))) return null
+
+    let requestId: string | null = null
+    let cancelled = false
+    let settle!: { resolve: () => void; reject: (e: Error) => void }
+    const done = new Promise<void>((resolve, reject) => (settle = { resolve, reject }))
+    const channel = new Channel<AiEvent>()
+    channel.onmessage = (ev) => {
+      if (ev.type === 'delta') onDelta(ev.text)
+      else if (ev.type === 'done') settle.resolve()
+      else settle.reject(new Error(ev.message))
+    }
+    try {
+      requestId = await aiChat(p, system, messages, channel)
+      if (cancelled) void aiCancel(requestId)
+    } catch (e) {
+      settle.reject(e instanceof Error ? e : new Error(String(e)))
+    }
+    return {
+      done,
+      cancel: () => {
+        cancelled = true
+        if (requestId) void aiCancel(requestId)
+      },
+    }
+  }
+
+  return { hasKey, keychain, providers, active, ready, refreshKeys, saveProvider, deleteProvider, setActive, ensureConsent, ask }
+})

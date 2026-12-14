@@ -112,3 +112,33 @@ invoke('sftp_cancel', { transferId }) -> void
 `SftpEntry`: `name, path, kind: file/dir/symlink/other, size, modified (ms epoch, nullable), permissions (mis. "rwxr-xr-x")`. Urutan: direktori dulu, lalu nama.
 `Transfer` (event `type`): `progress { transferId, done, total }` (paling sering tiap 100 ms), `finished { transferId, status: ok/cancelled/error, error? }`.
 `localPath` berasal dari dialog simpan/buka; di Android dan iOS bisa berupa URI konten, yang dibuka lewat plugin fs.
+
+## Asisten AI (BYOK)
+
+Opsional dan mati secara bawaan (`settings.aiEnabled`). Permintaan dikirim **dari Rust** (reqwest, rustls + ring, akar sertifikat Mozilla bawaan), bukan dari webview: kunci API tidak pernah sampai ke JavaScript, CSP tetap tertutup, dan server lokal lewat http (Ollama, LM Studio) tetap bisa dipakai di Android dan iOS. Tidak ada server NetTools di antaranya.
+
+```
+invoke('ai_key_set', { providerId, key }) -> void          // key kosong = hapus
+invoke('ai_key_delete', { providerId }) -> void
+invoke('ai_key_has', { providerId }) -> boolean
+invoke('ai_models', { provider }) -> string[]              // sekaligus uji koneksi
+invoke('ai_chat', { provider, system, messages, onEvent: Channel<AiEvent> }) -> string   // requestId
+invoke('ai_cancel', { requestId }) -> void
+```
+
+`provider`: `{ id, kind: openai/anthropic/gemini, baseUrl, model }`. Profil lengkap (`AiProvider`, ditambah `label`) disimpan UI di pengaturan `aiProviders` (JSON); `aiActive` = id yang dipakai; `aiConsent` = id penyedia yang sudah disetujui pengguna untuk menerima data (diminta sekali per penyedia, dan diminta lagi bila host base URL berubah).
+`messages`: `{ role: user/assistant, content }[]`, paling banyak 100 pesan dan 400.000 karakter termasuk `system`.
+`AiEvent` (`type`): `delta { text }`, `done { stopReason }` (`cancelled` bila dibatalkan), `error { message }`. Tepat satu `done` atau `error` di akhir.
+
+| kind | endpoint | autentikasi |
+|---|---|---|
+| `openai` | `POST {baseUrl}/chat/completions` (`stream: true`), `GET {baseUrl}/models` | `Authorization: Bearer` (dilewati bila kunci kosong, untuk Ollama/LM Studio) |
+| `anthropic` | `POST {baseUrl}/messages` (`max_tokens` 4096), `GET {baseUrl}/models` | `x-api-key`, `anthropic-version: 2023-06-01` |
+| `gemini` | `POST {baseUrl}/models/{model}:streamGenerateContent?alt=sse`, `GET {baseUrl}/models` | `x-goog-api-key` (header, tidak di URL) |
+
+Aturan:
+- `baseUrl` wajib `https`; `http` hanya ke loopback, IP privat/link-local, 100.64.0.0/10 (Tailscale), atau nama `.local`/`.lan`/`localhost`. URL dengan `user:pass@` ditolak. Redirect tidak diikuti.
+- Kunci API disimpan di keychain OS di bawah layanan `id.go.tabalongkab.nettools.ai`, akun = `providerId`. Tanpa keychain (Linux), kunci hanya di memori sampai aplikasi ditutup. Kunci disensor (`***`) dari setiap pesan galat.
+- Batas waktu: sambung 15 detik, jeda antar-baca 120 detik; jawaban dipotong di 400.000 karakter.
+- Riwayat obrolan hanya di memori (tidak ditulis ke SQLite) dan hilang saat sesi SSH berakhir atau aplikasi ditutup.
+- Perintah dari AI tidak pernah dijalankan otomatis: tombol **Sisipkan** mengetik perintah ke terminal lewat paste xterm (bracketed paste bila shell memintanya) tanpa Enter. Blok multi-baris dan perintah yang cocok dengan pola berisiko (`rm -rf`, `mkfs`, `dd of=`, `shutdown`, flush firewall, dll.) meminta konfirmasi dulu.
