@@ -17,12 +17,14 @@ import type { ExecOutput } from './ipc'
 
 /** What the terminal shows around the cursor (from xterm's buffer). */
 export interface TermSnapshot {
-  /** a full-screen program (vim, less -X excepted, top) has the alternate screen */
+  /** a full-screen program (vim, top, tmux) has the alternate screen */
   alternate: boolean
   /** cursor line, from column 0 to the cursor */
   beforeCursor: string
   /** cursor line after the cursor, right-trimmed */
   afterCursor: string
+  /** the shell asked for bracketed paste */
+  bracketedPaste: boolean
 }
 
 export interface TermAgentDeps {
@@ -35,8 +37,11 @@ export interface TermAgentDeps {
 
 export type TermRunState = 'waiting' | 'running' | 'input'
 
-/** Result of a terminal run; `note` tells the model what happened besides the output. */
-export type TermOutput = ExecOutput & { note?: string }
+/**
+ * Result of a terminal run. `note` tells the model what happened besides the
+ * output; `left` = an approved command still runs in the terminal.
+ */
+export type TermOutput = ExecOutput & { note?: string; left?: boolean }
 
 const MARK = '\x1b]6973;'
 const MARK_BYTES = new TextEncoder().encode(MARK)
@@ -48,7 +53,9 @@ const MARK_BYTES = new TextEncoder().encode(MARK)
  *
  * Markers carry a random per-session nonce: a program on the server that
  * prints a look-alike marker cannot make the app think the prompt is back.
- * The nonce lives only in the shell's (unexported) function body.
+ * The nonce lives only in the shell's (unexported) function body. If the
+ * user exported PROMPT_COMMAND, child shells do not know `__nt_pc`: the
+ * `2>/dev/null` keeps them quiet.
  */
 export function hookLine(nonce: string): string {
   const mark = `\\033]6973;${nonce};`
@@ -58,7 +65,8 @@ export function hookLine(nonce: string): string {
     ` (( \${precmd_functions[(I)__nt_pc]} )) || precmd_functions=(__nt_pc $precmd_functions)`
   const bash =
     `__nt_pc(){ local s=$?; printf '${mark}D;%s\\007' "$s"; return $s; };` +
-    ` case ";\${PROMPT_COMMAND-};" in *";__nt_pc;"*) ;; *) PROMPT_COMMAND="__nt_pc\${PROMPT_COMMAND:+;$PROMPT_COMMAND}";; esac`
+    ` case ";\${PROMPT_COMMAND-};" in *";__nt_pc 2>/dev/null;"*) ;;` +
+    ` *) PROMPT_COMMAND="__nt_pc 2>/dev/null\${PROMPT_COMMAND:+;$PROMPT_COMMAND}";; esac`
   return (
     ` if [ -n "\${ZSH_VERSION-}" ]; then eval ${shQuote(zsh)};` +
     ` elif [ -n "\${BASH_VERSION-}" ]; then eval ${shQuote(bash)};` +
@@ -77,18 +85,42 @@ function newNonce(): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
 }
 
-/** A shell prompt that the hook can be typed into (bash/zsh/sh style). */
-const SHELL_PROMPT = /[$#%] $/
+/**
+ * Interactive bash and zsh rewrite a line with `!` (outside single quotes)
+ * or a leading `^` through history expansion before running it, so what
+ * runs can differ from what was checked and shown. Such commands are not
+ * typed into the terminal.
+ */
+export function usesHistoryExpansion(cmd: string): boolean {
+  if (/^\s*\^/.test(cmd)) return true
+  let single = false
+  for (const ch of cmd) {
+    if (ch === "'") single = !single
+    else if (ch === '!' && !single) return true
+  }
+  return false
+}
+
+/** A shell prompt that the hook can be typed into (bash/zsh/sh, starship/pure style). */
+const SHELL_PROMPT = /[$#%❯»λ] $/
 /** Any prompt-looking line end: shells, `mysql> `, RouterOS `] > `, Cisco `Router#`. */
-const ANY_PROMPT = /(?:[$#%>] |[\w)\]-][#>])$/
+const ANY_PROMPT = /(?:[$#%>❯»λ] |[\w)\]-][#>])$/
 /** A full-screen pager left at its prompt (less -X, more, systemd's pager). */
 const PAGER_LINE = /^(?::|\(END\)|--More--.*|lines \d+-\d+.*|.*\(press RETURN\))\s*$/
 /** The command waits for a password or similar answer from the user. */
 const ASKS_INPUT = /(password|passphrase|kata sandi|\[y\/n\]|\(yes\/no[^)]*\))[^\n]*[:?]\s*$/i
+/** Keys that submit or end the current line. */
+const SUBMIT = /[\r\n\x03\x04\x0f]/
 
 const OUTPUT_MAX = 64 * 1024
 const HOOK_WAIT_MS = 3000
+/** failed hook attempts per session (shells that do not answer print an error line each time) */
+const HOOK_TRIES = 3
 const POLL_MS = 120
+/** how long to wait for the terminal before giving the model a reason */
+const READY_WAIT_MS = 25_000
+/** a quiet line that does not look like a prompt counts as "maybe ready" after this */
+const UNSURE_QUIET_MS = 2500
 const AUTO_TIMEOUT_MS = 30_000
 const APPROVED_TIMEOUT_MS = 120_000
 /** never wait for an answer to a password prompt longer than this */
@@ -96,9 +128,10 @@ const INPUT_MAX_MS = 10 * 60_000
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-/** Turns captured terminal bytes into plain lines: CR overwrites, ANSI stays for stripAnsi later. */
+/** Turns captured terminal bytes into plain lines: OSC sequences go, CR overwrites. */
 export function terminalText(raw: string): string {
   return raw
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
     .split('\n')
     .map((l) => {
       const parts = l.replace(/\r+$/, '').split('\r')
@@ -118,6 +151,9 @@ interface Running {
   done: boolean
 }
 
+/** prompt: a known prompt; unsure: quiet, but not a prompt we recognise */
+type Ready = 'prompt' | 'unsure'
+
 export class TerminalAgent {
   /** unknown: not tried in this shell yet; on: markers arrive; off: basic mode */
   hook: 'unknown' | 'on' | 'off' = 'unknown'
@@ -125,11 +161,15 @@ export class TerminalAgent {
   private carry: Uint8Array = new Uint8Array(0)
   private decoder = new TextDecoder()
   private lastOutputAt = 0
-  /** a marker came and nobody pressed Enter since */
+  /** a marker came and no line was submitted since */
   private atPrompt = false
-  /** cursor line when the marked prompt settled, before anyone typed */
-  private promptText: string | null = null
-  private typedSincePrompt = false
+  /** the user typed on the current line (any key but Enter and friends) */
+  private typed = false
+  /** the last prepare() found an unrecognised prompt: commands need approval */
+  private unsure = false
+  /** prompt line where the hook was found missing; a different shell prompt tries again */
+  private offPrompt = ''
+  private hookTries = 0
   /** hiding the hook line: bytes are held back until its marker */
   private hiding: { held: Uint8Array[]; until: number } | null = null
   private cmd: Running | null = null
@@ -151,8 +191,10 @@ export class TerminalAgent {
     this.hook = 'unknown'
     this.carry = new Uint8Array(0)
     this.atPrompt = false
-    this.promptText = null
-    this.typedSincePrompt = false
+    this.typed = false
+    this.unsure = false
+    this.offPrompt = ''
+    this.hookTries = 0
     this.hiding = null
     if (this.cmd) this.cmd.done = true
     this.cmd = null
@@ -161,10 +203,14 @@ export class TerminalAgent {
 
   /** Keystrokes the user typed into the terminal. */
   userInput(data: string) {
-    if (this.atPrompt) this.typedSincePrompt = true
-    if (data.includes('\r')) {
+    let last = -1
+    for (let i = 0; i < data.length; i++) if (SUBMIT.test(data[i])) last = i
+    if (last >= 0) {
+      // the line was submitted, cleared or ended: wait for the next prompt
       this.atPrompt = false
-      this.promptText = null
+      this.typed = last < data.length - 1
+    } else {
+      this.typed = true
     }
   }
 
@@ -256,8 +302,7 @@ export class TerminalAgent {
     if (!hooked) return
     this.hook = 'on'
     this.atPrompt = true
-    this.promptText = null
-    this.typedSincePrompt = false
+    this.typed = false
     const c = this.cmd
     if (c && !c.done) {
       const code = Number(body.split(';')[1])
@@ -266,44 +311,53 @@ export class TerminalAgent {
     }
   }
 
-  /** The prompt is showing, nothing is typed on it, and no full-screen program runs. */
-  private idle(): boolean {
+  /**
+   * Whether the terminal can take a command: nothing typed on the line, no
+   * full-screen program, and a prompt (a marker, a prompt-looking line, or
+   * a quiet unrecognised line, which then needs the user's approval).
+   */
+  private idle(): Ready | null {
     const s = this.deps.snapshot()
-    if (!s || s.alternate) return false
+    if (!s || s.alternate || this.typed) return null
     const quiet = Date.now() - this.lastOutputAt
-    if (this.hook === 'on' && this.atPrompt) {
-      // the whole line as the prompt left it (zsh may print a right prompt after the cursor)
-      const line = `${s.beforeCursor}\u0000${s.afterCursor}`
-      if (this.promptText === null && !this.typedSincePrompt && quiet >= 150) this.promptText = line
-      if (quiet < 200) return false
-      return this.promptText !== null ? line === this.promptText : !this.typedSincePrompt && !s.afterCursor.trim()
-    }
-    if (s.afterCursor.trim()) return false
+    if (this.hook === 'on' && this.atPrompt) return quiet >= 200 ? 'prompt' : null
+    if (s.afterCursor.trim()) return null
     if (quiet >= 800 && ANY_PROMPT.test(s.beforeCursor)) {
       // the hooked shell is not the one at this prompt any more (sudo -i, su, ssh, mysql)
       if (this.hook === 'on') this.hook = 'unknown'
-      return true
+      return 'prompt'
     }
-    return false
+    if (quiet >= UNSURE_QUIET_MS && s.beforeCursor.trim()) return 'unsure'
+    return null
+  }
+
+  /** Why the terminal is not ready, for the model and the card. */
+  private notReadyReason(): string {
+    const s = this.deps.snapshot()
+    if (this.typed) return 'the user has text on the command line; they need to clear it and press Enter'
+    if (s?.alternate) return 'a full-screen program (vim, less, top, tmux or screen) has the terminal; the user needs to leave it'
+    return 'the terminal did not return to a prompt (a command is still running, or it waits for input)'
   }
 
   private stopped(id: string, gen: number) {
     return this.cancelled.has(id) || gen !== this.gen
   }
 
-  /** Waits until the terminal can take a command. */
-  private async waitIdle(id: string, onState?: (s: TermRunState) => void): Promise<boolean> {
-    const gen = this.gen
+  /** Waits until the terminal can take a command; null = cancelled. Throws after READY_WAIT_MS. */
+  private async waitIdle(id: string, gen: number, onState?: (s: TermRunState) => void): Promise<Ready | null> {
+    const until = Date.now() + READY_WAIT_MS
     let told = false
-    while (!this.idle()) {
-      if (this.stopped(id, gen)) return false
+    for (;;) {
+      if (this.stopped(id, gen)) return null
+      const r = this.idle()
+      if (r) return r
+      if (Date.now() > until) throw new Error(`not typed: ${this.notReadyReason()}`)
       if (!told) {
         onState?.('waiting')
         told = true
       }
       await sleep(POLL_MS)
     }
-    return !this.stopped(id, gen)
   }
 
   /**
@@ -312,19 +366,29 @@ export class TerminalAgent {
    * without approval.
    */
   async prepare(id: string, onState?: (s: TermRunState) => void): Promise<void> {
-    if (!(await this.waitIdle(id, onState))) return
-    if (this.hook !== 'unknown' || this.busy) return
+    const gen = this.gen
+    const ready = await this.waitIdle(id, gen, onState)
+    if (!ready) return
+    this.unsure = ready === 'unsure'
+    // never type the hook into something we do not recognise as a shell
+    if (this.unsure || this.busy) return
     const s = this.deps.snapshot()
-    if (!s || !SHELL_PROMPT.test(s.beforeCursor)) {
+    const line = s?.beforeCursor ?? ''
+    const shellLike = SHELL_PROMPT.test(line)
+    // basic mode was decided at another prompt (mysql>, a slow host): try again here
+    if (this.hook === 'off' && shellLike && line !== this.offPrompt && this.hookTries < HOOK_TRIES) this.hook = 'unknown'
+    if (this.hook !== 'unknown') return
+    if (!shellLike || this.hookTries >= HOOK_TRIES) {
       this.hook = 'off'
+      this.offPrompt = line
       return
     }
     this.busy = true
     try {
       this.hiding = { held: [], until: Date.now() + HOOK_WAIT_MS }
       this.atPrompt = false
-      this.deps.send(`${hookLine(this.nonce)}\r`)
-      while (this.hiding && Date.now() < this.hiding.until) await sleep(POLL_MS)
+      this.deps.send(this.typing(hookLine(this.nonce), s))
+      while (this.hiding && Date.now() < this.hiding.until && gen === this.gen) await sleep(POLL_MS)
       if (this.hiding) {
         // No marker: not a shell we know. Show what it printed and use basic mode.
         const held = concat(this.hiding.held)
@@ -332,18 +396,32 @@ export class TerminalAgent {
         this.hook = 'off'
         this.flush(held)
       }
-      await this.waitIdle(id, onState)
+      if (this.hook === 'off') {
+        // failed tries are limited: shells that do not answer print an error line each time
+        this.offPrompt = line
+        this.hookTries++
+      }
     } finally {
-      this.busy = false
+      if (gen === this.gen) this.busy = false
     }
+    const again = await this.waitIdle(id, gen, onState)
+    this.unsure = again === 'unsure'
+  }
+
+  /**
+   * One line as keystrokes: wrapped in bracketed paste when the shell asked
+   * for it (no key bindings fire inside it), then Enter.
+   */
+  private typing(line: string, s: TermSnapshot | null): string {
+    return s?.bracketedPaste ? `\x1b[200~${line}\x1b[201~\r` : `${line}\r`
   }
 
   /** Held bytes that must still reach the terminal (set by the owner). */
   flush: (bytes: Uint8Array) => void = () => {}
 
-  /** Read-only commands may run without asking only at a hooked bash/zsh prompt. */
+  /** Read-only commands may run without asking only at a recognised, hooked bash/zsh prompt. */
   autoAllowed(): boolean {
-    return this.hook === 'on' && this.atPrompt
+    return this.hook === 'on' && this.atPrompt && !this.unsure
   }
 
   cancel(id: string) {
@@ -367,23 +445,25 @@ export class TerminalAgent {
       ...over,
     })
     if (command.includes('\n') || command.includes('\r')) throw new Error('one line only')
+    if (usesHistoryExpansion(command)) throw new Error('not typed: ! or a leading ^ would trigger shell history expansion')
     await this.prepare(id, opts.onState)
-    if (!(await this.waitIdle(id, opts.onState))) return result({ cancelled: true, note: 'cancelled before it was typed' })
+    const ready = await this.waitIdle(id, gen, opts.onState)
+    if (!ready || gen !== this.gen) return result({ cancelled: true, note: 'cancelled before it was typed' })
     if (this.busy) throw new Error('the terminal is busy with another AI command')
-    const marked = this.hook === 'on' && this.atPrompt
+    const marked = this.hook === 'on' && this.atPrompt && ready === 'prompt'
     if (opts.auto && !marked) {
       // decided at a hooked bash/zsh prompt, but the shell there changed (sudo -i, ssh, a REPL)
       throw new Error('the shell at the prompt changed, so the command was not typed; call it again (it will need approval)')
     }
     this.busy = true
-    const promptBefore = this.deps.snapshot()?.beforeCursor ?? ''
+    const snap = this.deps.snapshot()
+    const promptBefore = snap?.beforeCursor ?? ''
     const c: Running = { id, out: '', echoDone: false, truncated: false, exitCode: null, done: false }
     this.cmd = c
     this.decoder = new TextDecoder()
     this.atPrompt = false
-    this.promptText = null
     opts.onState?.('running')
-    this.deps.send(`${command}\r`)
+    this.deps.send(this.typing(command, snap))
 
     let deadline = Date.now() + (opts.auto ? AUTO_TIMEOUT_MS : APPROVED_TIMEOUT_MS)
     let note: string | undefined
@@ -392,10 +472,16 @@ export class TerminalAgent {
     let asking = false
     /** an approved command still runs in the terminal */
     let left = false
+    /** output time when `q` was last sent to a pager: once per screen */
+    let pagerAt = -1
     try {
       while (!c.done) {
         await sleep(POLL_MS)
         if (c.done) break
+        if (gen !== this.gen) {
+          cancelled = true
+          break
+        }
         const quiet = Date.now() - this.lastOutputAt
         const s = this.deps.snapshot()
         const line = s ? s.beforeCursor + s.afterCursor : ''
@@ -410,12 +496,11 @@ export class TerminalAgent {
             break
           }
         }
-        // a pager waits for a key: leave it and say only the first screen came through
-        if (quiet >= 800 && PAGER_LINE.test(line.trim())) {
+        // a pager waits for a key: close it once per screen; only the first screen came through
+        if (quiet >= 800 && PAGER_LINE.test(line.trim()) && this.lastOutputAt !== pagerAt) {
+          pagerAt = this.lastOutputAt
           this.deps.send('q')
           note = 'a pager opened and was closed with q; only the first screen is shown. Disable the pager (--no-pager, | cat).'
-          deadline = Math.max(deadline, Date.now() + 5000)
-          continue
         }
         const waitingForUser = quiet >= 300 && ASKS_INPUT.test(line)
         if (waitingForUser !== asking) {
@@ -423,10 +508,6 @@ export class TerminalAgent {
           opts.onState?.(asking ? 'input' : 'running')
         }
         if (asking) deadline = Math.min(Math.max(deadline, Date.now() + 30_000), started + INPUT_MAX_MS)
-        if (gen !== this.gen) {
-          cancelled = true
-          break
-        }
         const stop = this.stopped(id, gen)
         if (stop || Date.now() > deadline) {
           if (stop) cancelled = true
@@ -461,7 +542,15 @@ export class TerminalAgent {
     } else if (timedOut) note = `still running after ${secs} s: sent q and Ctrl-C to the terminal`
     else if (cancelled) note = 'stopped by the user: sent q and Ctrl-C to the terminal'
     if (!marked && !timedOut && !cancelled) note ??= 'basic terminal mode: the exit code is not known'
-    return result({ stdout: out, exitCode: c.exitCode, timedOut, cancelled, truncated: c.truncated, note })
+    return result({
+      stdout: out,
+      exitCode: c.exitCode,
+      timedOut: timedOut && !left,
+      cancelled: cancelled && !left,
+      truncated: c.truncated,
+      note,
+      left,
+    })
   }
 
   /** `q` closes pagers and full-screen tools; Ctrl-C a little later stops the rest. */

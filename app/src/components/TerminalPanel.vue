@@ -200,6 +200,7 @@ defineExpose({
       alternate: b.type === 'alternate',
       beforeCursor: line?.translateToString(false, 0, b.cursorX) ?? '',
       afterCursor: line?.translateToString(true, b.cursorX) ?? '',
+      bracketedPaste: tm.modes.bracketedPasteMode,
     }
   },
   /** selected text, if any */

@@ -45,6 +45,7 @@ const statusText = computed(() => {
       return r.error ?? t('ai.tool.error')
     default:
       if (!o) return ''
+      if (o.left) return t('ai.tool.leftRunning')
       if (o.timedOut) return o.note ? t('ai.tool.timedOutTerminal') : t('ai.tool.timedOut')
       return `${o.exitCode !== null ? t('ai.tool.exit', { code: o.exitCode }) : (o.signal ?? t('ai.tool.finished'))} · ${fmtDuration(o.durationMs)}`
   }

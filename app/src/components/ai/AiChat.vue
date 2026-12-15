@@ -8,6 +8,7 @@ import { Chip } from '@/components/ui/chip'
 import EmptyState from '@/components/EmptyState.vue'
 import AiMessage from './AiMessage.vue'
 import AiToolCard from './AiToolCard.vue'
+import { usesHistoryExpansion } from '@/lib/termAgent'
 import {
   RUN_COMMAND,
   head,
@@ -226,6 +227,14 @@ async function execute(run: AiToolRun) {
       run.error = 'send exactly one command line without control characters; join steps with && or ;'
       return
     }
+    // interactive bash/zsh would rewrite it before running: what runs could differ from what was checked
+    if (usesHistoryExpansion(safe)) {
+      run.status = 'error'
+      run.error =
+        'not typed: in the terminal, ! (outside single quotes) and a leading ^ trigger shell history expansion. ' +
+        "Rewrite without them: find -not, test -e x || ..., awk 'seen[$0]++==0', or put ! inside single quotes."
+      return
+    }
   }
   const onState = (s: 'waiting' | 'running' | 'input') => {
     if (run.status === 'queued' || run.status === 'waiting' || run.status === 'running' || run.status === 'input') {
@@ -239,6 +248,10 @@ async function execute(run: AiToolRun) {
     runningExec = prepId
     try {
       await runner.prepare(prepId, onState)
+    } catch (e) {
+      run.status = 'error'
+      run.error = errorMessage(e)
+      return
     } finally {
       runningExec = null
     }
@@ -264,7 +277,7 @@ async function execute(run: AiToolRun) {
   runningExec = execId
   try {
     run.output = await runner.run(run.command, execId, { auto: run.auto, onState })
-    run.status = run.output.cancelled ? 'cancelled' : 'done'
+    run.status = run.output.cancelled && !run.output.left ? 'cancelled' : 'done'
   } catch (e) {
     run.status = 'error'
     run.error = errorMessage(e)

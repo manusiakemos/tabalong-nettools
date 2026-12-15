@@ -655,7 +655,8 @@ export default {
     },
     tool: {
       queued: 'Menunggu jawaban selesai',
-      waiting: 'Menunggu terminal siap: keluar dari program yang berjalan atau kosongkan baris perintah',
+      waiting: 'Menunggu terminal siap: keluar dari program yang berjalan, atau kosongkan baris perintah lalu tekan Enter',
+      leftRunning: 'Masih berjalan di terminal (tidak dihentikan)',
       input: 'Menunggu input Anda di terminal',
       finished: 'selesai',
       timedOutTerminal: 'Melewati batas waktu, dihentikan dengan q dan Ctrl-C',

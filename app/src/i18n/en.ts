@@ -657,7 +657,8 @@ const en: typeof id = {
     },
     tool: {
       queued: 'Waiting for the answer to finish',
-      waiting: 'Waiting for the terminal: leave the running program or clear the command line',
+      waiting: 'Waiting for the terminal: leave the running program, or clear the command line and press Enter',
+      leftRunning: 'Still running in the terminal (not stopped)',
       input: 'Waiting for your input in the terminal',
       finished: 'done',
       timedOutTerminal: 'Hit the time limit, stopped with q and Ctrl-C',

@@ -38,7 +38,7 @@ export interface AiToolRun {
    * input: the command asks the user something in the terminal (sudo password)
    */
   status: 'queued' | 'waiting' | 'pending' | 'running' | 'input' | 'done' | 'denied' | 'cancelled' | 'error'
-  output?: ExecOutput & { note?: string }
+  output?: ExecOutput & { note?: string; left?: boolean }
   error?: string
 }
 
@@ -71,7 +71,7 @@ export interface AiCommandRunner {
     command: string,
     execId: string,
     opts?: { auto?: boolean; onState?: (s: TermRunState) => void },
-  ) => Promise<ExecOutput & { note?: string }>
+  ) => Promise<ExecOutput & { note?: string; left?: boolean }>
   cancel: (execId: string) => void
   /** waits until the runner can take a command (terminal at its prompt) */
   prepare?: (execId: string, onState?: (s: TermRunState) => void) => Promise<void>
@@ -155,7 +155,7 @@ export function systemPrompt(mode: AiMode, extra?: { host?: string; runner?: AiC
         '--no-pager or | cat (systemctl, journalctl, git, dpkg -l), ping -c 4, top -b -n 1, and never open editors, less, watch or follow modes. ' +
         'A read-only command still running after 30 s is stopped with q and Ctrl-C; an approved command still running after 120 s ' +
         'is left running in the terminal (you get the output so far) and the next command waits for the prompt. ' +
-        'Avoid ! inside double quotes (bash history expansion); use single quotes. ' +
+        'Never use ! outside single quotes or start with ^ (history expansion): such commands are refused. ' +
         'If sudo asks for a password, the user types it in the terminal; prefer sudo -n when a password may not be wanted. ' +
         'Read-only commands run immediately; anything else waits for the user to approve, so say why before calling a command ' +
         'that changes the system, and warn clearly about anything that deletes data, restarts services, or can lock the user out ' +

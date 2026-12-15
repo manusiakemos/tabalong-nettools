@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, FileUp, Folder, LoaderCircle, Maximize2, Minimize2, Plug, Sparkles, SquareTerminal, Unplug, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
@@ -268,13 +268,18 @@ function saveAiWidth() {
   localStorage.setItem(AI_WIDTH_KEY, String(aiWidth.value))
 }
 
+/** ends a drag in progress (also when the panel goes away mid-drag) */
+let endAiResize: (() => void) | null = null
+
 function startAiResize(e: PointerEvent) {
   if (e.button !== 0) return
   e.preventDefault()
+  endAiResize?.()
   const handle = e.currentTarget as HTMLElement
   handle.setPointerCapture(e.pointerId)
   const startX = e.clientX
-  const startWidth = aiWidth.value
+  // the rendered width: the stored one may be larger than the window allows now
+  const startWidth = handle.parentElement?.getBoundingClientRect().width ?? aiWidth.value
   document.body.style.userSelect = 'none'
   document.body.style.cursor = 'col-resize'
   const move = (ev: PointerEvent) => setAiWidth(startWidth + startX - ev.clientX)
@@ -284,12 +289,17 @@ function startAiResize(e: PointerEvent) {
     handle.removeEventListener('pointercancel', end)
     document.body.style.userSelect = ''
     document.body.style.cursor = ''
+    endAiResize = null
     saveAiWidth()
   }
   handle.addEventListener('pointermove', move)
   handle.addEventListener('pointerup', end)
   handle.addEventListener('pointercancel', end)
+  endAiResize = end
 }
+
+onBeforeUnmount(() => endAiResize?.())
+onDeactivated(() => endAiResize?.())
 
 function onAiResizeKey(e: KeyboardEvent) {
   const step = e.shiftKey ? 64 : 16
@@ -316,6 +326,7 @@ watch(
     aiOpen.value = false
     aiHistory.splice(0)
     termAgent.reset()
+    endAiResize?.()
   },
 )
 
