@@ -153,7 +153,9 @@ export function systemPrompt(mode: AiMode, extra?: { host?: string; runner?: AiC
         'It is the same interactive shell every time (a real TTY): cd, environment, su and sudo -i carry over, so mind where you are. ' +
         'Send exactly one line per call (join steps with && or ;). Pagers and full-screen programs block the terminal: always use ' +
         '--no-pager or | cat (systemctl, journalctl, git, dpkg -l), ping -c 4, top -b -n 1, and never open editors, less, watch or follow modes. ' +
-        'A command that waits for input is stopped with q and Ctrl-C after 30 s (read-only) or 120 s (approved). ' +
+        'A read-only command still running after 30 s is stopped with q and Ctrl-C; an approved command still running after 120 s ' +
+        'is left running in the terminal (you get the output so far) and the next command waits for the prompt. ' +
+        'Avoid ! inside double quotes (bash history expansion); use single quotes. ' +
         'If sudo asks for a password, the user types it in the terminal; prefer sudo -n when a password may not be wanted. ' +
         'Read-only commands run immediately; anything else waits for the user to approve, so say why before calling a command ' +
         'that changes the system, and warn clearly about anything that deletes data, restarts services, or can lock the user out ' +

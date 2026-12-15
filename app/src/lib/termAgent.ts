@@ -45,13 +45,37 @@ const MARK_BYTES = new TextEncoder().encode(MARK)
  * The hook, typed once per shell (leading space: kept out of bash history
  * with the usual HISTCONTROL). Idempotent; keeps the user's own
  * PROMPT_COMMAND / precmd hooks. sh, dash and ash answer with `N` (no hook).
+ *
+ * Markers carry a random per-session nonce: a program on the server that
+ * prints a look-alike marker cannot make the app think the prompt is back.
+ * The nonce lives only in the shell's (unexported) function body.
  */
-export const HOOK_LINE =
-  ` if [ -n "$ZSH_VERSION" ]; then __nt_pc(){ printf '\\033]6973;D;%s\\007' "$?"; };` +
-  ` (( \${precmd_functions[(I)__nt_pc]} )) || precmd_functions=(__nt_pc $precmd_functions);` +
-  ` elif [ -n "$BASH_VERSION" ]; then __nt_pc(){ local s=$?; printf '\\033]6973;D;%s\\007' "$s"; return $s; };` +
-  ` case ";$PROMPT_COMMAND;" in *";__nt_pc;"*) ;; *) PROMPT_COMMAND="__nt_pc\${PROMPT_COMMAND:+;$PROMPT_COMMAND}";; esac;` +
-  ` else printf '\\033]6973;N\\007'; fi`
+export function hookLine(nonce: string): string {
+  const mark = `\\033]6973;${nonce};`
+  // zsh/bash syntax goes through eval, so sh, dash and ash parse only strings
+  const zsh =
+    `__nt_pc(){ printf '${mark}D;%s\\007' "$?"; }; typeset -ga precmd_functions;` +
+    ` (( \${precmd_functions[(I)__nt_pc]} )) || precmd_functions=(__nt_pc $precmd_functions)`
+  const bash =
+    `__nt_pc(){ local s=$?; printf '${mark}D;%s\\007' "$s"; return $s; };` +
+    ` case ";\${PROMPT_COMMAND-};" in *";__nt_pc;"*) ;; *) PROMPT_COMMAND="__nt_pc\${PROMPT_COMMAND:+;$PROMPT_COMMAND}";; esac`
+  return (
+    ` if [ -n "\${ZSH_VERSION-}" ]; then eval ${shQuote(zsh)};` +
+    ` elif [ -n "\${BASH_VERSION-}" ]; then eval ${shQuote(bash)};` +
+    ` else printf '${mark}N\\007'; fi`
+  )
+}
+
+/** Single-quotes a string for a POSIX shell. */
+function shQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`
+}
+
+function newNonce(): string {
+  const b = new Uint8Array(8)
+  crypto.getRandomValues(b)
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+}
 
 /** A shell prompt that the hook can be typed into (bash/zsh/sh style). */
 const SHELL_PROMPT = /[$#%] $/
@@ -113,6 +137,7 @@ export class TerminalAgent {
   private busy = false
   /** bumped by reset(): waits from an ended session give up */
   private gen = 0
+  private nonce = newNonce()
 
   constructor(deps: TermAgentDeps) {
     this.deps = deps
@@ -121,6 +146,7 @@ export class TerminalAgent {
   /** New session: forget everything learned about the old shell. */
   reset() {
     this.gen++
+    this.nonce = newNonce()
     this.busy = false
     this.hook = 'unknown'
     this.carry = new Uint8Array(0)
@@ -215,7 +241,10 @@ export class TerminalAgent {
     }
   }
 
-  private marker(body: string, shown: Uint8Array[]) {
+  private marker(raw: string, shown: Uint8Array[]) {
+    // look-alikes printed by programs on the server are dropped and ignored
+    if (!raw.startsWith(`${this.nonce};`)) return
+    const body = raw.slice(this.nonce.length + 1)
     const hooked = body.startsWith('D')
     if (this.hiding) {
       // The hook line ran: drop its echo, show a notice where the old prompt was.
@@ -294,7 +323,7 @@ export class TerminalAgent {
     try {
       this.hiding = { held: [], until: Date.now() + HOOK_WAIT_MS }
       this.atPrompt = false
-      this.deps.send(`${HOOK_LINE}\r`)
+      this.deps.send(`${hookLine(this.nonce)}\r`)
       while (this.hiding && Date.now() < this.hiding.until) await sleep(POLL_MS)
       if (this.hiding) {
         // No marker: not a shell we know. Show what it printed and use basic mode.
@@ -314,7 +343,7 @@ export class TerminalAgent {
 
   /** Read-only commands may run without asking only at a hooked bash/zsh prompt. */
   autoAllowed(): boolean {
-    return this.hook === 'on'
+    return this.hook === 'on' && this.atPrompt
   }
 
   cancel(id: string) {
@@ -341,8 +370,12 @@ export class TerminalAgent {
     await this.prepare(id, opts.onState)
     if (!(await this.waitIdle(id, opts.onState))) return result({ cancelled: true, note: 'cancelled before it was typed' })
     if (this.busy) throw new Error('the terminal is busy with another AI command')
-    this.busy = true
     const marked = this.hook === 'on' && this.atPrompt
+    if (opts.auto && !marked) {
+      // decided at a hooked bash/zsh prompt, but the shell there changed (sudo -i, ssh, a REPL)
+      throw new Error('the shell at the prompt changed, so the command was not typed; call it again (it will need approval)')
+    }
+    this.busy = true
     const promptBefore = this.deps.snapshot()?.beforeCursor ?? ''
     const c: Running = { id, out: '', echoDone: false, truncated: false, exitCode: null, done: false }
     this.cmd = c
@@ -357,6 +390,8 @@ export class TerminalAgent {
     let timedOut = false
     let cancelled = false
     let asking = false
+    /** an approved command still runs in the terminal */
+    let left = false
     try {
       while (!c.done) {
         await sleep(POLL_MS)
@@ -396,7 +431,11 @@ export class TerminalAgent {
         if (stop || Date.now() > deadline) {
           if (stop) cancelled = true
           else timedOut = true
-          await this.interrupt(c)
+          // A read-only command is stopped. An approved one (apt upgrade, a
+          // restart) is left running where the user sees it: killing it
+          // halfway could do more harm than letting it finish.
+          if (opts.auto) await this.interrupt(c)
+          else left = true
           break
         }
       }
@@ -414,8 +453,13 @@ export class TerminalAgent {
       if (lines.length && ANY_PROMPT.test(lines[lines.length - 1])) lines.pop()
       out = lines.join('\n')
     }
-    if (timedOut) note = `still running after ${(deadline - started) / 1000 | 0} s: sent q and Ctrl-C to the terminal`
-    if (cancelled) note = 'stopped by the user: sent q and Ctrl-C to the terminal'
+    const secs = ((Date.now() - started) / 1000) | 0
+    if (left) {
+      note = `still running in the terminal after ${secs} s (approved commands are not interrupted); output so far is shown. The terminal stays busy until it ends or the user stops it with Ctrl-C.`
+      // it is not done: the next command waits for the prompt
+      this.atPrompt = false
+    } else if (timedOut) note = `still running after ${secs} s: sent q and Ctrl-C to the terminal`
+    else if (cancelled) note = 'stopped by the user: sent q and Ctrl-C to the terminal'
     if (!marked && !timedOut && !cancelled) note ??= 'basic terminal mode: the exit code is not known'
     return result({ stdout: out, exitCode: c.exitCode, timedOut, cancelled, truncated: c.truncated, note })
   }
