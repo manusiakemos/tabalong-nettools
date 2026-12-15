@@ -86,19 +86,14 @@ function newNonce(): string {
 }
 
 /**
- * Interactive bash and zsh rewrite a line with `!` (outside single quotes)
- * or a leading `^` through history expansion before running it, so what
- * runs can differ from what was checked and shown. Such commands are not
- * typed into the terminal.
+ * Interactive bash and zsh rewrite a line with `!` or a leading `^` through
+ * history expansion before running it, so what runs can differ from what was
+ * checked and shown. Such commands are never typed into the terminal. Any
+ * `!` counts: quoting rules for history expansion differ between shells, and
+ * guessing them wrong runs code without approval.
  */
 export function usesHistoryExpansion(cmd: string): boolean {
-  if (/^\s*\^/.test(cmd)) return true
-  let single = false
-  for (const ch of cmd) {
-    if (ch === "'") single = !single
-    else if (ch === '!' && !single) return true
-  }
-  return false
+  return cmd.includes('!') || /^\s*\^/.test(cmd)
 }
 
 /** A shell prompt that the hook can be typed into (bash/zsh/sh, starship/pure style). */
@@ -109,8 +104,13 @@ const ANY_PROMPT = /(?:[$#%>❯»λ] |[\w)\]-][#>])$/
 const PAGER_LINE = /^(?::|\(END\)|--More--.*|lines \d+-\d+.*|.*\(press RETURN\))\s*$/
 /** The command waits for a password or similar answer from the user. */
 const ASKS_INPUT = /(password|passphrase|kata sandi|\[y\/n\]|\(yes\/no[^)]*\))[^\n]*[:?]\s*$/i
-/** Keys that submit or end the current line. */
-const SUBMIT = /[\r\n\x03\x04\x0f]/
+/** Keys that submit or clear the current line. */
+const SUBMIT = /[\r\n\x03\x0f]/
+/**
+ * What xterm sends on its own (answers to cursor/device queries, focus and
+ * mouse reports): not typing.
+ */
+const TERMINAL_REPLY = /^(?:\x1b\[[?>]?[\d;]*[cRn]|\x1b\[[IO]|\x1b\[<[\d;]+[Mm]|\x1b\[M[\s\S]{3}|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+$/
 
 const OUTPUT_MAX = 64 * 1024
 const HOOK_WAIT_MS = 3000
@@ -201,16 +201,25 @@ export class TerminalAgent {
     this.cancelled.clear()
   }
 
-  /** Keystrokes the user typed into the terminal. */
+  /**
+   * Keystrokes the user typed into the terminal. Only Enter (and Ctrl-J,
+   * Ctrl-C, Ctrl-O) clears `typed`: text typed ahead while a command runs is
+   * echoed onto the next prompt, so a new prompt alone does not mean an
+   * empty line.
+   */
   userInput(data: string) {
-    let last = -1
-    for (let i = 0; i < data.length; i++) if (SUBMIT.test(data[i])) last = i
-    if (last >= 0) {
-      // the line was submitted, cleared or ended: wait for the next prompt
-      this.atPrompt = false
-      this.typed = last < data.length - 1
-    } else {
-      this.typed = true
+    if (TERMINAL_REPLY.test(data)) return
+    for (const ch of data) {
+      if (SUBMIT.test(ch)) {
+        // submitted or cleared: wait for the next prompt
+        this.atPrompt = false
+        this.typed = false
+      } else if (ch === '\x04') {
+        // Ctrl-D ends input on an empty line, deletes a character otherwise
+        this.atPrompt = false
+      } else {
+        this.typed = true
+      }
     }
   }
 
@@ -302,7 +311,6 @@ export class TerminalAgent {
     if (!hooked) return
     this.hook = 'on'
     this.atPrompt = true
-    this.typed = false
     const c = this.cmd
     if (c && !c.done) {
       const code = Number(body.split(';')[1])
@@ -327,7 +335,9 @@ export class TerminalAgent {
       if (this.hook === 'on') this.hook = 'unknown'
       return 'prompt'
     }
-    if (quiet >= UNSURE_QUIET_MS && s.beforeCursor.trim()) return 'unsure'
+    // a quiet line we do not recognise; never a question waiting for an answer
+    const line = s.beforeCursor.trimEnd()
+    if (quiet >= UNSURE_QUIET_MS && line && !ASKS_INPUT.test(line) && !/[:?]$/.test(line)) return 'unsure'
     return null
   }
 
@@ -418,6 +428,11 @@ export class TerminalAgent {
 
   /** Held bytes that must still reach the terminal (set by the owner). */
   flush: (bytes: Uint8Array) => void = () => {}
+
+  /** The last check found a quiet line that is not a known prompt. */
+  isUnsure(): boolean {
+    return this.unsure
+  }
 
   /** Read-only commands may run without asking only at a recognised, hooked bash/zsh prompt. */
   autoAllowed(): boolean {

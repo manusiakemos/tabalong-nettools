@@ -231,8 +231,8 @@ async function execute(run: AiToolRun) {
     if (usesHistoryExpansion(safe)) {
       run.status = 'error'
       run.error =
-        'not typed: in the terminal, ! (outside single quotes) and a leading ^ trigger shell history expansion. ' +
-        "Rewrite without them: find -not, test -e x || ..., awk 'seen[$0]++==0', or put ! inside single quotes."
+        'not typed: in the terminal, ! and a leading ^ trigger shell history expansion. ' +
+        "Rewrite without them: find -not, grep -v, test -e x || ..., awk 'seen[$0]++==0'."
       return
     }
   }
@@ -262,6 +262,7 @@ async function execute(run: AiToolRun) {
   }
   // read-only commands run on their own only where the runner allows it (bash/zsh with the hook)
   if (run.auto && runner.autoAllowed && !runner.autoAllowed()) run.auto = false
+  run.warning = runner.warning?.() ?? undefined
   if (!run.auto) {
     run.status = 'pending'
     scrollDown()

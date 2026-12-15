@@ -217,6 +217,7 @@ const terminalRunner: AiCommandRunner = {
     await termAgent.prepare(execId, onState)
   },
   autoAllowed: () => termAgent.autoAllowed(),
+  warning: () => (termAgent.isUnsure() ? t('ai.tool.unsurePrompt') : null),
   run: async (command, execId, opts) => {
     requireSession()
     tab.value = 'terminal'

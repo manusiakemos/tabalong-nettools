@@ -657,6 +657,7 @@ export default {
       queued: 'Menunggu jawaban selesai',
       waiting: 'Menunggu terminal siap: keluar dari program yang berjalan, atau kosongkan baris perintah lalu tekan Enter',
       leftRunning: 'Masih berjalan di terminal (tidak dihentikan)',
+      unsurePrompt: 'Prompt terminal tidak dikenali. Pastikan terminal ada di prompt shell sebelum menjalankan.',
       input: 'Menunggu input Anda di terminal',
       finished: 'selesai',
       timedOutTerminal: 'Melewati batas waktu, dihentikan dengan q dan Ctrl-C',

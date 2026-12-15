@@ -659,6 +659,7 @@ const en: typeof id = {
       queued: 'Waiting for the answer to finish',
       waiting: 'Waiting for the terminal: leave the running program, or clear the command line and press Enter',
       leftRunning: 'Still running in the terminal (not stopped)',
+      unsurePrompt: 'The terminal prompt is not recognised. Make sure it is at a shell prompt before running.',
       input: 'Waiting for your input in the terminal',
       finished: 'done',
       timedOutTerminal: 'Hit the time limit, stopped with q and Ctrl-C',

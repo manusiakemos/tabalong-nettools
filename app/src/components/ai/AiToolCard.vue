@@ -59,6 +59,10 @@ const statusText = computed(() => {
       <code class="min-w-0 flex-1 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap text-terminal-hl">{{ run.command || run.call.name }}</code>
     </div>
     <p v-if="run.reason" class="px-3 pt-1 text-xs opacity-70">{{ run.reason }}</p>
+    <p v-if="run.warning && run.status === 'pending'" class="flex items-start gap-1 px-3 pt-1 text-xs text-accent-yellow">
+      <TriangleAlert class="mt-0.5 size-3.5 shrink-0" />
+      {{ run.warning }}
+    </p>
 
     <div class="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
       <span v-if="run.auto" class="inline-flex items-center gap-1 opacity-70" :title="t('ai.tool.autoHint')">
