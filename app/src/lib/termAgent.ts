@@ -104,8 +104,8 @@ const ANY_PROMPT = /(?:[$#%>❯»λ] |[\w)\]-][#>])$/
 const PAGER_LINE = /^(?::|\(END\)|--More--.*|lines \d+-\d+.*|.*\(press RETURN\))\s*$/
 /** The command waits for a password or similar answer from the user. */
 const ASKS_INPUT = /(password|passphrase|kata sandi|\[y\/n\]|\(yes\/no[^)]*\))[^\n]*[:?]\s*$/i
-/** Keys that submit or clear the current line. */
-const SUBMIT = /[\r\n\x03\x0f]/
+/** Keys that submit the current line. */
+const SUBMIT = /[\r\n]/
 /**
  * What xterm sends on its own (answers to cursor/device queries, focus and
  * mouse reports): not typing.
@@ -165,6 +165,8 @@ export class TerminalAgent {
   private atPrompt = false
   /** the user typed on the current line (any key but Enter and friends) */
   private typed = false
+  /** what the user typed since the last Enter (to spot history expansion) */
+  private lineBuf = ''
   /** the last prepare() found an unrecognised prompt: commands need approval */
   private unsure = false
   /** prompt line where the hook was found missing; a different shell prompt tries again */
@@ -192,6 +194,7 @@ export class TerminalAgent {
     this.carry = new Uint8Array(0)
     this.atPrompt = false
     this.typed = false
+    this.lineBuf = ''
     this.unsure = false
     this.offPrompt = ''
     this.hookTries = 0
@@ -202,23 +205,35 @@ export class TerminalAgent {
   }
 
   /**
-   * Keystrokes the user typed into the terminal. Only Enter (and Ctrl-J,
-   * Ctrl-C, Ctrl-O) clears `typed`: text typed ahead while a command runs is
-   * echoed onto the next prompt, so a new prompt alone does not mean an
-   * empty line.
+   * Keystrokes the user typed into the terminal. Only Enter, Ctrl-J and
+   * Ctrl-C clear `typed`: text typed ahead while a command runs is echoed
+   * onto the next prompt, so a new prompt alone does not mean an empty line.
    */
   userInput(data: string) {
     if (TERMINAL_REPLY.test(data)) return
     for (const ch of data) {
       if (SUBMIT.test(ch)) {
-        // submitted or cleared: wait for the next prompt
+        // With HIST_VERIFY / histverify a line with history expansion comes
+        // back for editing instead of running: it is not empty yet.
+        this.typed = usesHistoryExpansion(this.lineBuf)
         this.atPrompt = false
+        this.lineBuf = ''
+      } else if (ch === '\x03') {
+        // Ctrl-C clears the line
         this.typed = false
+        this.atPrompt = false
+        this.lineBuf = ''
+      } else if (ch === '\x0f') {
+        // Ctrl-O runs the line and fills the next prompt from history
+        this.typed = true
+        this.atPrompt = false
+        this.lineBuf = ''
       } else if (ch === '\x04') {
         // Ctrl-D ends input on an empty line, deletes a character otherwise
         this.atPrompt = false
       } else {
         this.typed = true
+        if (this.lineBuf.length < 4096) this.lineBuf += ch
       }
     }
   }
