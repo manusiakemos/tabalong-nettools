@@ -122,13 +122,14 @@ invoke('ai_key_set', { providerId, key, baseUrl }) -> void   // key kosong = hap
 invoke('ai_key_delete', { providerId }) -> void
 invoke('ai_key_has', { providerId, baseUrl }) -> boolean     // true hanya bila kunci disimpan untuk origin yang sama
 invoke('ai_models', { provider }) -> string[]              // sekaligus uji koneksi
-invoke('ai_chat', { provider, system, messages, onEvent: Channel<AiEvent> }) -> string   // requestId
+invoke('ai_chat', { provider, system, messages, tools?, onEvent: Channel<AiEvent> }) -> string   // requestId
 invoke('ai_cancel', { requestId }) -> void
 ```
 
 `provider`: `{ id, kind: openai/anthropic/gemini, baseUrl, model }`. Profil lengkap (`AiProvider`, ditambah `label`) disimpan UI di pengaturan `aiProviders` (JSON); `aiActive` = id yang dipakai; `aiConsent` = id penyedia yang sudah disetujui pengguna untuk menerima data (diminta sekali per penyedia, dan diminta lagi bila host base URL berubah).
-`messages`: `{ role: user/assistant, content }[]`, paling banyak 100 pesan dan 400.000 karakter termasuk `system`. Backend menormalkan urutan: pesan assistant di awal dibuang, pesan kosong dilewati, dan pesan berurutan dengan peran sama digabung (Anthropic/Gemini menolak urutan lain).
-`AiEvent` (`type`): `delta { text }`, `done { stopReason }` (`cancelled` bila dibatalkan), `error { message }`. Tepat satu `done` atau `error` di akhir.
+`messages`: `{ role: user/assistant/tool, content, toolCalls?, toolCallId?, name? }[]`, paling banyak 400 pesan dan 400.000 karakter termasuk `system`. Backend menormalkan urutan: pesan assistant di awal dibuang, pesan kosong dilewati, dan pesan berurutan dengan peran sama digabung (Anthropic/Gemini menolak urutan lain).
+`AiEvent` (`type`): `delta { text }`, `toolCall { call }`, `done { stopReason }` (`cancelled` bila dibatalkan), `error { message }`. Tepat satu `done` atau `error` di akhir; `toolCall` selalu datang sebelum `done`.
+`tools`: `{ name, description, parameters (JSON Schema) }[]`, paling banyak 8. `ToolCall`: `{ id, name, arguments, signature? }`; `signature` (thought signature Gemini) harus dikirim balik apa adanya di `toolCalls` pesan assistant. Hasil tool dikirim sebagai pesan `{ role: tool, toolCallId, name, content }`. Backend memetakan ke format tiap penyedia: OpenAI `tool_calls`/`role: tool`, Anthropic blok `tool_use`/`tool_result`, Gemini `functionCall`/`functionResponse`.
 
 | kind | endpoint | autentikasi |
 |---|---|---|
@@ -142,3 +143,16 @@ Aturan:
 - Batas waktu: sambung 15 detik, jeda antar-baca 120 detik; jawaban dipotong di 400.000 karakter.
 - Riwayat obrolan hanya di memori (tidak ditulis ke SQLite) dan hilang saat sesi SSH berakhir atau aplikasi ditutup.
 - Perintah dari AI tidak pernah dijalankan otomatis: tombol **Sisipkan** membersihkan karakter kontrol (CR jadi LF, tab jadi spasi, sisanya dibuang), lalu mengetik perintah lewat paste xterm tanpa Enter. Blok multi-baris hanya disisipkan bila shell memakai bracketed paste; tanpa itu perintah disalin ke papan klip. Blok multi-baris dan perintah yang cocok dengan pola berisiko (`rm -rf`, `mkfs`, `dd of=`, `shutdown`, flush firewall, dll.) meminta konfirmasi dulu. Keluaran terminal dan teks terpilih hanya ikut satu pertanyaan, lalu harus dipilih lagi.
+
+### Asisten SSH yang menjalankan perintah
+
+Di sesi SSH yang tersambung, asisten AI memakai tool `run_command { command, reason }` untuk menjalankan perintah sendiri:
+
+```
+invoke('ssh_exec', { taskId, execId, command, timeoutMs? }) -> ExecOutput   // channel exec terpisah, tanpa PTY
+invoke('ssh_exec_cancel', { execId }) -> void
+```
+
+`ExecOutput`: `stdout, stderr` (masing-masing paling banyak 64 KB), `exitCode` (nullable), `signal` (nullable), `timedOut, cancelled, truncated, durationMs`. Batas waktu bawaan 30 detik (maksimum 300). Perintah berjalan di channel sendiri pada koneksi yang sama, jadi terminal pengguna tidak terganggu; tiap perintah memakai shell baru.
+
+Persetujuan diputuskan UI (`isReadOnly` di `app/src/lib/ai.ts`): perintah hanya-baca dari daftar izin (mis. `ls`, `cat`, `df`, `ss`, `systemctl status`, `journalctl` tanpa `-f`, `ping -c`, `docker ps`) langsung dijalankan, juga bila disambung pipe. `;`, `&&`, `||`, `&`, substitusi, redirect (kecuali `2>/dev/null` dan `2>&1`), awalan variabel, dan perintah lain menunggu tombol **Jalankan**/**Tolak**; perintah yang cocok dengan pola berisiko diberi peringatan. Setiap panggilan tool selalu dijawab (hasil, ditolak, atau dibatalkan) agar riwayat tetap valid. Satu pertanyaan paling banyak 15 putaran model; Stop membatalkan stream, persetujuan yang menunggu, dan perintah yang sedang berjalan. Keluaran yang dikirim ke model dipotong ke 6.000 karakter terakhir per aliran.

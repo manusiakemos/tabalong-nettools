@@ -24,7 +24,8 @@ use crate::{AppState, keychain};
 use providers::{HttpRequest, Piece};
 
 /// Limits for what one request may send and receive.
-const MAX_MESSAGES: usize = 100;
+const MAX_MESSAGES: usize = 400;
+const MAX_TOOLS: usize = 8;
 const MAX_INPUT_CHARS: usize = 400_000;
 const MAX_OUTPUT_CHARS: usize = 400_000;
 const MAX_ERROR_BODY: usize = 64 * 1024;
@@ -56,21 +57,46 @@ pub struct Provider {
 pub enum Role {
     User,
     Assistant,
-}
-
-impl Role {
-    fn as_str(self) -> &'static str {
-        match self {
-            Role::User => "user",
-            Role::Assistant => "assistant",
-        }
-    }
+    /// the result of a tool call, answering `tool_call_id`
+    Tool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
     pub role: Role,
+    #[serde(default)]
     pub content: String,
+    /// assistant: tools the model asked to call
+    #[serde(default)]
+    pub tool_calls: Vec<ToolCall>,
+    /// tool: the call this result answers
+    #[serde(default)]
+    pub tool_call_id: Option<String>,
+    /// tool: the tool name (Gemini matches results by name)
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// A tool call requested by the model. The app runs it (or not) and sends
+/// the result back as a `tool` message.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: Value,
+    /// Gemini thought signature, sent back with the call as received
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+}
+
+/// A tool the model may call; `parameters` is a JSON Schema object.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    pub parameters: Value,
 }
 
 /// A key and the origin it was entered for. A key is only ever sent to that
@@ -97,9 +123,19 @@ fn origin_of(base_url: &str) -> Result<String, String> {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AiEvent {
-    Delta { text: String },
-    Done { stop_reason: Option<String> },
-    Error { message: String },
+    Delta {
+        text: String,
+    },
+    /// a complete tool call; sent before `done`
+    ToolCall {
+        call: ToolCall,
+    },
+    Done {
+        stop_reason: Option<String>,
+    },
+    Error {
+        message: String,
+    },
 }
 
 pub struct AiState {
@@ -434,8 +470,17 @@ pub async fn ai_chat(
     provider: Provider,
     system: String,
     messages: Vec<ChatMessage>,
+    tools: Option<Vec<ToolSpec>>,
     on_event: Channel<AiEvent>,
 ) -> Result<String, String> {
+    let tools = tools.unwrap_or_default();
+    if tools.len() > MAX_TOOLS
+        || tools
+            .iter()
+            .any(|t| t.name.is_empty() || t.name.len() > 64 || !t.parameters.is_object())
+    {
+        return Err("invalid tool definitions".into());
+    }
     validate_provider(&provider)?;
     if provider.model.trim().is_empty() {
         return Err("choose a model for this provider in Settings > AI".into());
@@ -443,14 +488,24 @@ pub async fn ai_chat(
     if messages.is_empty() || messages.len() > MAX_MESSAGES {
         return Err("the conversation is empty or too long; start a new chat".into());
     }
-    let size = system.len() + messages.iter().map(|m| m.content.len()).sum::<usize>();
+    let size = system.len()
+        + messages
+            .iter()
+            .map(|m| {
+                m.content.len()
+                    + m.tool_calls
+                        .iter()
+                        .map(|c| c.arguments.to_string().len() + c.signature.as_ref().map_or(0, String::len))
+                        .sum::<usize>()
+            })
+            .sum::<usize>();
     if size > MAX_INPUT_CHARS {
         return Err("the conversation is too long; start a new chat".into());
     }
     check_plain_http(&provider.base_url).await?;
     let key = require_key(&state, &provider).await?;
     let client = state.ai.client()?;
-    let req = providers::chat_request(&provider, key.as_deref(), &system, &messages);
+    let req = providers::chat_request(&provider, key.as_deref(), &system, &messages, &tools);
 
     let id = uuid::Uuid::new_v4().to_string();
     let cancel = CancellationToken::new();
@@ -504,41 +559,48 @@ async fn stream(
         return Err(format!("the AI server did not send a streamed answer: {detail}"));
     }
     let mut decoder = sse::SseDecoder::default();
+    let mut state = providers::StreamState::new(kind);
     let mut stop: Option<String> = None;
     let mut written = 0usize;
-    let mut handle = |ev: sse::SseEvent, stop: &mut Option<String>| -> Result<bool, String> {
-        for piece in providers::parse_event(kind, &ev.event, &ev.data) {
-            match piece {
+    // Ok(true) = the window is gone, stop reading
+    let mut handle = |pieces: Vec<Piece>, stop: &mut Option<String>| -> Result<bool, String> {
+        for piece in pieces {
+            let event = match piece {
                 Piece::Text(text) => {
                     written += text.len();
                     if written > MAX_OUTPUT_CHARS {
                         return Err("the answer is too long and was cut off".into());
                     }
-                    if on_event.send(AiEvent::Delta { text }).is_err() {
-                        // the window is gone
-                        return Ok(true);
-                    }
+                    AiEvent::Delta { text }
                 }
+                Piece::Tool(call) => AiEvent::ToolCall { call },
                 Piece::Stop(reason) => {
                     if reason.is_some() {
                         *stop = reason;
                     }
+                    continue;
                 }
                 Piece::Error(message) => return Err(message),
+            };
+            if on_event.send(event).is_err() {
+                return Ok(true);
             }
         }
         Ok(false)
     };
     while let Some(chunk) = resp.chunk().await.map_err(|e| request_error(&e))? {
         for ev in decoder.feed(&chunk)? {
-            if handle(ev, &mut stop)? {
+            if handle(state.event(&ev.event, &ev.data), &mut stop)? {
                 return Ok(stop);
             }
         }
     }
     for ev in decoder.finish() {
-        handle(ev, &mut stop)?;
+        if handle(state.event(&ev.event, &ev.data), &mut stop)? {
+            return Ok(stop);
+        }
     }
+    handle(state.finish(), &mut stop)?;
     Ok(stop)
 }
 

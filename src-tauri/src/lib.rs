@@ -459,6 +459,8 @@ pub fn run() {
             ssh::sftp_download,
             ssh::sftp_upload,
             ssh::sftp_cancel,
+            ssh::ssh_exec,
+            ssh::ssh_exec_cancel,
             ai::ai_key_set,
             ai::ai_key_delete,
             ai::ai_key_has,

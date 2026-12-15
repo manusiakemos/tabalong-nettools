@@ -23,12 +23,12 @@ import { useTask } from '@/composables/useTask'
 import { useToolQuery } from '@/composables/useToolQuery'
 import { useFullscreen } from '@/composables/useFullscreen'
 import { useWindowClass } from '@/composables/useWindowClass'
-import { SSH_CONTEXT_MAX, isRisky, terminalSafe, type AiContextSource, type AiMsg } from '@/lib/ai'
+import { SSH_CONTEXT_MAX, isRisky, terminalSafe, type AiCommandRunner, type AiContextSource, type AiMsg } from '@/lib/ai'
 import { copyText, pickKeyFile, saveFile } from '@/lib/files'
 import { errorMessage, fileStamp, fmtDuration, stripAnsi } from '@/lib/format'
 import { intOr } from '@/lib/num'
 import { buildReport } from '@/lib/report'
-import { sshHostkeyReply, type HostKeyPrompt, type SshAuth, type SshAuthMethod, type SshSecret } from '@/lib/ipc'
+import { sshExec, sshExecCancel, sshHostkeyReply, type HostKeyPrompt, type SshAuth, type SshAuthMethod, type SshSecret } from '@/lib/ipc'
 import { useSshStore } from '@/stores/ssh'
 import { useUiStore } from '@/stores/ui'
 import { useAiStore } from '@/stores/ai'
@@ -176,6 +176,16 @@ const aiContexts = computed<AiContextSource[]>(() => [
 watch(aiOpen, (o) => {
   if (o) aiTick.value++
 })
+
+/** The assistant runs its commands on their own channel of this connection. */
+const aiRunner: AiCommandRunner = {
+  run: (command, execId) => {
+    const id = task.taskId
+    if (!id || !connected.value) return Promise.reject(new Error(t('ai.tool.notConnected')))
+    return sshExec(id, execId, command)
+  },
+  cancel: (execId) => void sshExecCancel(execId).catch(() => {}),
+}
 
 const aiSuggestions = computed(() => [t('ai.sshSuggest1'), t('ai.sshSuggest2'), t('ai.sshSuggest3')])
 
@@ -677,6 +687,7 @@ const tabBtn = (active: boolean) =>
           :contexts="aiContexts"
           :suggestions="aiSuggestions"
           :history="aiHistory"
+          :runner="aiRunner"
           can-insert
           @insert="insertCommand"
         />
@@ -692,6 +703,7 @@ const tabBtn = (active: boolean) =>
       :contexts="aiContexts"
       :suggestions="aiSuggestions"
       :history="aiHistory"
+      :runner="aiRunner"
       can-insert
       @insert="insertCommand"
     />

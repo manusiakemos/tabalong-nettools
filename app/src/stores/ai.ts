@@ -14,6 +14,8 @@ import {
   type AiEvent,
   type AiKind,
   type AiProvider,
+  type AiToolCall,
+  type AiToolSpec,
 } from '@/lib/ipc'
 import { useSettingsStore } from './settings'
 import { useUiStore } from './ui'
@@ -41,10 +43,14 @@ export const AI_PRESETS: AiPreset[] = [
     keyRequired: true,
   },
   { id: 'openrouter', label: 'OpenRouter', kind: 'openai', baseUrl: 'https://openrouter.ai/api/v1', modelHint: 'vendor/model', keyRequired: true },
+  { id: 'grok', label: 'Grok (xAI)', kind: 'openai', baseUrl: 'https://api.x.ai/v1', modelHint: 'grok-…', keyRequired: true },
   { id: 'groq', label: 'Groq', kind: 'openai', baseUrl: 'https://api.groq.com/openai/v1', modelHint: 'llama-…', keyRequired: true },
   { id: 'deepseek', label: 'DeepSeek', kind: 'openai', baseUrl: 'https://api.deepseek.com/v1', modelHint: 'deepseek-…', keyRequired: true },
   { id: 'ollama', label: 'Ollama', kind: 'openai', baseUrl: 'http://localhost:11434/v1', modelHint: 'llama3.2', keyRequired: false },
   { id: 'lmstudio', label: 'LM Studio', kind: 'openai', baseUrl: 'http://localhost:1234/v1', modelHint: 'local-model', keyRequired: false },
+  // Self-hosted routers: on a phone, replace localhost with the computer's LAN address.
+  { id: '9router', label: '9Router', kind: 'openai', baseUrl: 'http://localhost:20128/v1', modelHint: 'provider/model', keyRequired: false },
+  { id: 'omniroute', label: 'OmniRoute', kind: 'openai', baseUrl: 'http://localhost:20128/v1', modelHint: 'provider/model', keyRequired: false },
   { id: 'custom', label: 'OpenAI-compatible', kind: 'openai', baseUrl: 'https://', modelHint: 'model', keyRequired: false },
 ]
 
@@ -172,6 +178,7 @@ export const useAiStore = defineStore('ai', () => {
     onDelta: (text: string) => void,
     /** the caller gave up (Stop, closed sheet) while consent or the invoke was pending */
     aborted: () => boolean = () => false,
+    tools?: { specs: AiToolSpec[]; onCall: (call: AiToolCall) => void },
   ): Promise<AiStream | null> {
     const p = active.value
     if (!p) throw new Error(t('ai.noProvider'))
@@ -184,11 +191,12 @@ export const useAiStore = defineStore('ai', () => {
     const channel = new Channel<AiEvent>()
     channel.onmessage = (ev) => {
       if (ev.type === 'delta') onDelta(ev.text)
+      else if (ev.type === 'toolCall') tools?.onCall(ev.call)
       else if (ev.type === 'done') settle.resolve(ev.stopReason)
       else settle.reject(new Error(ev.message))
     }
     try {
-      requestId = await aiChat(p, system, messages, channel)
+      requestId = await aiChat(p, system, messages, channel, tools?.specs)
       if (cancelled || aborted()) void aiCancel(requestId)
     } catch (e) {
       settle.reject(e instanceof Error ? e : new Error(String(e)))

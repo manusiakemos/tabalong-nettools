@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { Sparkles, X } from 'lucide-vue-next'
 import { Sheet, SheetClose, SheetContent, DialogTitle as SheetTitle, DialogDescription as SheetDescription } from '@/components/ui/sheet'
 import AiChat from './AiChat.vue'
-import type { AiContextSource, AiMode, AiMsg } from '@/lib/ai'
+import type { AiCommandRunner, AiContextSource, AiMode, AiMsg } from '@/lib/ai'
 import { useWindowClass } from '@/composables/useWindowClass'
 
 /** AI chat in a side sheet (medium+) or bottom sheet (compact). Without `history` the chat starts fresh each time it opens. */
@@ -18,6 +18,7 @@ defineProps<{
   suggestions?: string[]
   canInsert?: boolean
   history?: AiMsg[]
+  runner?: AiCommandRunner
 }>()
 const emit = defineEmits<{ insert: [command: string] }>()
 
@@ -50,6 +51,7 @@ const { compact } = useWindowClass()
         :suggestions="suggestions"
         :can-insert="canInsert"
         :history="history"
+        :runner="runner"
         @insert="(cmd) => emit('insert', cmd)"
       />
     </SheetContent>

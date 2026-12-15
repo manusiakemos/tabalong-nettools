@@ -327,6 +327,89 @@ impl SshConn {
         file.shutdown().await?;
         Ok(done)
     }
+
+    /// Runs one command on its own channel (no PTY), next to the interactive
+    /// shell. Used by the AI assistant: output is collected up to `max_output`
+    /// bytes per stream, and the channel is closed after `timeout`, on cancel,
+    /// or when the session ends.
+    pub async fn exec(
+        &self,
+        command: &str,
+        timeout: Duration,
+        max_output: usize,
+        cancel: &CancellationToken,
+    ) -> Result<ExecOutput> {
+        if self.closed.is_cancelled() {
+            return Err(Error::Other("the SSH session has ended".into()));
+        }
+        let mut channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|e| Error::Other(format!("exec: {e}")))?;
+        channel
+            .exec(true, command)
+            .await
+            .map_err(|e| Error::Other(format!("exec: {e}")))?;
+        let started = Instant::now();
+        let mut out = ExecOutput::default();
+        // bytes first, decoded once at the end, so UTF-8 split across packets stays intact
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let deadline = tokio::time::sleep(timeout);
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                msg = channel.wait() => match msg {
+                    Some(ChannelMsg::Data { data }) => push_capped(&mut stdout, &data, max_output, &mut out.truncated),
+                    Some(ChannelMsg::ExtendedData { data, .. }) => {
+                        push_capped(&mut stderr, &data, max_output, &mut out.truncated)
+                    }
+                    Some(ChannelMsg::ExitStatus { exit_status }) => out.exit_code = Some(exit_status),
+                    Some(ChannelMsg::ExitSignal { signal_name, .. }) => out.signal = Some(format!("{signal_name:?}")),
+                    Some(ChannelMsg::Close) | None => break,
+                    Some(_) => {}
+                },
+                _ = &mut deadline => {
+                    out.timed_out = true;
+                    break;
+                }
+                _ = cancel.cancelled() => {
+                    out.cancelled = true;
+                    break;
+                }
+                _ = self.closed.cancelled() => return Err(Error::Other("the SSH session has ended".into())),
+            }
+        }
+        let _ = channel.close().await;
+        out.stdout = String::from_utf8_lossy(&stdout).into_owned();
+        out.stderr = String::from_utf8_lossy(&stderr).into_owned();
+        out.duration_ms = started.elapsed().as_millis() as u64;
+        Ok(out)
+    }
+}
+
+/// Result of [`SshConn::exec`]. Output is decoded as UTF-8 (lossy).
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecOutput {
+    pub stdout: String,
+    pub stderr: String,
+    /// `None` when the command was killed by a signal, timed out, or was cancelled
+    pub exit_code: Option<u32>,
+    pub signal: Option<String>,
+    pub timed_out: bool,
+    pub cancelled: bool,
+    /// some output was dropped because it exceeded the limit
+    pub truncated: bool,
+    pub duration_ms: u64,
+}
+
+fn push_capped(buf: &mut Vec<u8>, data: &[u8], max: usize, truncated: &mut bool) {
+    let room = max.saturating_sub(buf.len());
+    if data.len() > room {
+        *truncated = true;
+    }
+    buf.extend_from_slice(&data[..data.len().min(room)]);
 }
 
 async fn copy<R, W>(

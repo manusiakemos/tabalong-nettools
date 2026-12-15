@@ -31,6 +31,8 @@ pub struct SshState {
     waiters: Mutex<HashMap<String, HostKeyWaiter>>,
     /// Running SFTP transfers by transfer id.
     transfers: Mutex<HashMap<String, CancellationToken>>,
+    /// Running AI commands (`ssh_exec`) by exec id.
+    execs: Mutex<HashMap<String, CancellationToken>>,
     /// Whether the OS keychain could be opened.
     pub keychain: bool,
 }
@@ -332,6 +334,50 @@ pub async fn ssh_credential_delete(state: State<'_, AppState>, id: String) -> Re
         .await
         .map_err(|e| e.to_string())??;
     db::ssh_credential_delete(&*state.db()?, &id)
+}
+
+/// Bounds for one `ssh_exec` command.
+const EXEC_MAX_OUTPUT: usize = 64 * 1024;
+const EXEC_DEFAULT_TIMEOUT_MS: u64 = 30_000;
+const EXEC_MAX_TIMEOUT_MS: u64 = 300_000;
+
+/// Runs a command on its own channel of a connected `ssh` task (AI
+/// assistant). The UI decides whether it needs the user's approval first.
+#[tauri::command]
+pub async fn ssh_exec(
+    state: State<'_, AppState>,
+    task_id: String,
+    exec_id: String,
+    command: String,
+    timeout_ms: Option<u64>,
+) -> Result<netkit::ssh::ExecOutput, String> {
+    let command = command.trim();
+    if command.is_empty() || command.len() > 16 * 1024 {
+        return Err("the command is empty or too long".into());
+    }
+    let conn = state.ssh.conn(&task_id)?;
+    let timeout = timeout_ms
+        .unwrap_or(EXEC_DEFAULT_TIMEOUT_MS)
+        .clamp(1_000, EXEC_MAX_TIMEOUT_MS);
+    let cancel = CancellationToken::new();
+    lock(&state.ssh.execs).insert(exec_id.clone(), cancel.clone());
+    let out = conn
+        .exec(
+            command,
+            std::time::Duration::from_millis(timeout),
+            EXEC_MAX_OUTPUT,
+            &cancel,
+        )
+        .await;
+    lock(&state.ssh.execs).remove(&exec_id);
+    out.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn ssh_exec_cancel(state: State<'_, AppState>, exec_id: String) {
+    if let Some(c) = lock(&state.ssh.execs).remove(&exec_id) {
+        c.cancel();
+    }
 }
 
 #[tauri::command]
