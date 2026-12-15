@@ -19,6 +19,7 @@ import HostKeyDialog from '@/components/ssh/HostKeyDialog.vue'
 import SftpBrowser from '@/components/ssh/SftpBrowser.vue'
 import AiChat from '@/components/ai/AiChat.vue'
 import AiSheet from '@/components/ai/AiSheet.vue'
+import AiRunMode from '@/components/ai/AiRunMode.vue'
 import { useTask } from '@/composables/useTask'
 import { useToolQuery } from '@/composables/useToolQuery'
 import { useFullscreen } from '@/composables/useFullscreen'
@@ -28,10 +29,12 @@ import { copyText, pickKeyFile, saveFile } from '@/lib/files'
 import { errorMessage, fileStamp, fmtDuration, stripAnsi } from '@/lib/format'
 import { intOr } from '@/lib/num'
 import { buildReport } from '@/lib/report'
+import { TerminalAgent } from '@/lib/termAgent'
 import { sshExec, sshExecCancel, sshHostkeyReply, type HostKeyPrompt, type SshAuth, type SshAuthMethod, type SshSecret } from '@/lib/ipc'
 import { useSshStore } from '@/stores/ssh'
 import { useUiStore } from '@/stores/ui'
 import { useAiStore } from '@/stores/ai'
+import { useSettingsStore } from '@/stores/settings'
 
 const { t } = useI18n()
 const ui = useUiStore()
@@ -179,14 +182,129 @@ watch(aiOpen, (o) => {
   if (o) aiTick.value++
 })
 
-/** The assistant runs its commands on their own channel of this connection. */
-const aiRunner: AiCommandRunner = {
-  run: (command, execId) => {
-    const id = task.taskId
-    if (!id || !connected.value) return Promise.reject(new Error(t('ai.tool.notConnected')))
-    return sshExec(id, execId, command)
+const settings = useSettingsStore()
+
+/**
+ * Types AI commands into this terminal and reads their output from the
+ * stream (lib/termAgent.ts). Every output chunk goes through its filter.
+ */
+const termAgent = new TerminalAgent({
+  send: (data) => {
+    if (task.running) void task.input(encoder.encode(data)).catch((e) => ui.toast(errorMessage(e), 'error'))
+  },
+  snapshot: () => terminal.value?.snapshot() ?? null,
+  hookNotice: (hooked) => (hooked ? t('ai.term.hookOn') : t('ai.term.hookOff')),
+})
+termAgent.flush = (bytes) => showOutput(bytes)
+
+/** Output that reaches the screen (and the transcript used as AI context and log). */
+function showOutput(bytes: Uint8Array) {
+  if (!bytes.length) return
+  terminal.value?.write(bytes)
+  transcript += decoder.decode(bytes, { stream: true })
+  bumpAiTick()
+}
+
+function requireSession() {
+  if (!task.running || !connected.value) throw new Error(t('ai.tool.notConnected'))
+}
+
+/** Default: the command is typed into this terminal, where the user watches it. */
+const terminalRunner: AiCommandRunner = {
+  kind: 'terminal',
+  prepare: async (execId, onState) => {
+    requireSession()
+    await termAgent.prepare(execId, onState)
+  },
+  autoAllowed: () => termAgent.autoAllowed(),
+  run: async (command, execId, opts) => {
+    requireSession()
+    tab.value = 'terminal'
+    return termAgent.run(execId, command, opts)
+  },
+  cancel: (execId) => termAgent.cancel(execId),
+}
+
+/** Alternative: a separate exec channel of this connection, not shown in the terminal. */
+const execRunner: AiCommandRunner = {
+  kind: 'exec',
+  run: async (command, execId) => {
+    requireSession()
+    return sshExec(task.taskId!, execId, command)
   },
   cancel: (execId) => void sshExecCancel(execId).catch(() => {}),
+}
+
+const aiRunMode = computed({
+  get: () => settings.values.aiSshMode,
+  set: (v: 'terminal' | 'exec') => void settings.set('aiSshMode', v).catch((e) => ui.toast(errorMessage(e), 'error')),
+})
+const aiRunner = computed(() => (aiRunMode.value === 'exec' ? execRunner : terminalRunner))
+
+// ---------- AI panel width (drag the left edge) ----------
+
+const AI_WIDTH_KEY = 'nettools.aiPanelWidth'
+const AI_WIDTH_DEFAULT = 352
+const AI_WIDTH_MIN = 280
+/** the terminal keeps at least this much room */
+const TERMINAL_MIN = 360
+const aiRow = ref<HTMLElement | null>(null)
+const aiWidth = ref(readAiWidth())
+
+function readAiWidth() {
+  const v = Number(localStorage.getItem(AI_WIDTH_KEY))
+  return Number.isFinite(v) && v >= AI_WIDTH_MIN ? v : AI_WIDTH_DEFAULT
+}
+
+function aiMaxWidth() {
+  return Math.max(AI_WIDTH_MIN, (aiRow.value?.clientWidth ?? 1200) - TERMINAL_MIN)
+}
+
+function setAiWidth(v: number) {
+  aiWidth.value = Math.round(Math.min(aiMaxWidth(), Math.max(AI_WIDTH_MIN, v)))
+}
+
+function saveAiWidth() {
+  localStorage.setItem(AI_WIDTH_KEY, String(aiWidth.value))
+}
+
+function startAiResize(e: PointerEvent) {
+  if (e.button !== 0) return
+  e.preventDefault()
+  const handle = e.currentTarget as HTMLElement
+  handle.setPointerCapture(e.pointerId)
+  const startX = e.clientX
+  const startWidth = aiWidth.value
+  document.body.style.userSelect = 'none'
+  document.body.style.cursor = 'col-resize'
+  const move = (ev: PointerEvent) => setAiWidth(startWidth + startX - ev.clientX)
+  const end = () => {
+    handle.removeEventListener('pointermove', move)
+    handle.removeEventListener('pointerup', end)
+    handle.removeEventListener('pointercancel', end)
+    document.body.style.userSelect = ''
+    document.body.style.cursor = ''
+    saveAiWidth()
+  }
+  handle.addEventListener('pointermove', move)
+  handle.addEventListener('pointerup', end)
+  handle.addEventListener('pointercancel', end)
+}
+
+function onAiResizeKey(e: KeyboardEvent) {
+  const step = e.shiftKey ? 64 : 16
+  if (e.key === 'ArrowLeft') setAiWidth(aiWidth.value + step)
+  else if (e.key === 'ArrowRight') setAiWidth(aiWidth.value - step)
+  else if (e.key === 'Home') setAiWidth(AI_WIDTH_MIN)
+  else if (e.key === 'End') setAiWidth(aiMaxWidth())
+  else return
+  e.preventDefault()
+  saveAiWidth()
+}
+
+function resetAiWidth() {
+  setAiWidth(AI_WIDTH_DEFAULT)
+  saveAiWidth()
 }
 
 const aiSuggestions = computed(() => [t('ai.sshSuggest1'), t('ai.sshSuggest2'), t('ai.sshSuggest3')])
@@ -197,6 +315,7 @@ watch(
     if (running) return
     aiOpen.value = false
     aiHistory.splice(0)
+    termAgent.reset()
   },
 )
 
@@ -237,6 +356,7 @@ function onEscape(e: KeyboardEvent) {
 
 function onData(data: string) {
   if (!task.running) return
+  termAgent.userInput(data)
   void task.input(encoder.encode(data)).catch((e) => ui.toast(errorMessage(e), 'error'))
 }
 
@@ -291,6 +411,7 @@ function connect() {
   connectedOnce.value = true
   tab.value = 'terminal'
   tm.reset()
+  termAgent.reset()
   const { cols, rows } = tm.size()
   tm.info(t('ssh.connecting', { target }))
 
@@ -318,11 +439,7 @@ function connect() {
           tm.focus()
           void storePendingCredential()
         },
-        onOutput: (bytes) => {
-          tm.write(bytes)
-          transcript += decoder.decode(bytes, { stream: true })
-          bumpAiTick()
-        },
+        onOutput: (bytes) => showOutput(termAgent.filter(bytes)),
         onFinished: (f) => {
           clearSecrets()
           connected.value = false
@@ -645,7 +762,7 @@ const tabBtn = (active: boolean) =>
 
     <TaskNotice v-if="task.status === 'error'" :status="task.status" :error="task.error" />
 
-    <div class="flex min-h-0 flex-1 gap-3">
+    <div ref="aiRow" class="flex min-h-0 flex-1 gap-3">
       <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
         <!-- Terminal stays mounted while the Files tab is shown -->
         <div v-show="tab === 'terminal' || !task.running" class="flex min-h-0 flex-1 flex-col">
@@ -668,12 +785,33 @@ const tabBtn = (active: boolean) =>
       <aside
         v-if="ai.ready && task.running && expanded"
         v-show="aiOpen"
-        class="flex w-[22rem] shrink-0 flex-col gap-3 rounded-lg bg-surface-container p-4"
+        class="relative flex max-w-[calc(100%-22.5rem)] min-w-[17.5rem] shrink-0 flex-col gap-3 rounded-lg bg-surface-container p-4"
+        :style="{ width: `${aiWidth}px` }"
         :aria-label="t('ai.sshAssistant')"
       >
+        <!-- Drag (or arrow keys) to resize; double-click resets -->
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          tabindex="0"
+          :aria-label="t('ai.resize')"
+          :aria-valuenow="aiWidth"
+          :aria-valuemin="AI_WIDTH_MIN"
+          :aria-valuemax="aiMaxWidth()"
+          :title="t('ai.resize')"
+          class="group absolute inset-y-0 -left-3 z-10 flex w-3 cursor-col-resize touch-none items-center justify-center rounded-full outline-none"
+          @pointerdown="startAiResize"
+          @keydown="onAiResizeKey"
+          @dblclick="resetAiWidth"
+        >
+          <span
+            class="h-12 w-1 rounded-full bg-outline-variant transition-colors group-hover:bg-on-surface-variant group-focus-visible:bg-primary group-active:bg-primary"
+          />
+        </div>
         <div class="flex items-center gap-2">
-          <Sparkles class="size-4" :stroke-width="1.7" />
-          <span class="flex-1 text-sm font-medium">{{ t('ai.sshAssistant') }}</span>
+          <Sparkles class="size-4 shrink-0" :stroke-width="1.7" />
+          <span class="min-w-0 flex-1 truncate text-sm font-medium">{{ t('ai.sshAssistant') }}</span>
+          <AiRunMode v-model="aiRunMode" :disabled="aiSession.busy" />
           <button
             type="button"
             class="state-layer tap inline-flex items-center justify-center rounded-full text-on-surface-variant medium:min-h-9 medium:min-w-9"
@@ -710,7 +848,11 @@ const tabBtn = (active: boolean) =>
       :session="aiSession"
       can-insert
       @insert="insertCommand"
-    />
+    >
+      <template #actions>
+        <AiRunMode v-model="aiRunMode" :disabled="aiSession.busy" />
+      </template>
+    </AiSheet>
 
     <StatGrid v-if="stats.length && !task.running" :stats="stats" :title="t('task.summary')" />
     <ResultActions

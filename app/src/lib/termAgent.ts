@@ -1,0 +1,445 @@
+/**
+ * Runs AI commands in the user's own SSH terminal, the way a person would:
+ * typed at the prompt, visible, in the same shell (cd, sudo -i and
+ * environment carry over, sudo passwords are typed by the user).
+ *
+ * To know when a command ends and with which exit code, a one-line hook is
+ * installed once in bash or zsh: it prints an invisible OSC 6973 marker
+ * before every prompt. The hook line itself is hidden from the terminal and
+ * replaced by a short notice. Other shells and device CLIs get the basic
+ * mode: the end of a command is detected when its prompt comes back, and
+ * there is no exit code.
+ *
+ * All output passes through `filter()` before it reaches xterm, which strips
+ * the markers, hides the hook line and records what the AI command printed.
+ */
+import type { ExecOutput } from './ipc'
+
+/** What the terminal shows around the cursor (from xterm's buffer). */
+export interface TermSnapshot {
+  /** a full-screen program (vim, less -X excepted, top) has the alternate screen */
+  alternate: boolean
+  /** cursor line, from column 0 to the cursor */
+  beforeCursor: string
+  /** cursor line after the cursor, right-trimmed */
+  afterCursor: string
+}
+
+export interface TermAgentDeps {
+  /** types into the remote terminal */
+  send: (data: string) => void
+  snapshot: () => TermSnapshot | null
+  /** dim notice line shown in place of the hidden hook line */
+  hookNotice: (hooked: boolean) => string
+}
+
+export type TermRunState = 'waiting' | 'running' | 'input'
+
+/** Result of a terminal run; `note` tells the model what happened besides the output. */
+export type TermOutput = ExecOutput & { note?: string }
+
+const MARK = '\x1b]6973;'
+const MARK_BYTES = new TextEncoder().encode(MARK)
+
+/**
+ * The hook, typed once per shell (leading space: kept out of bash history
+ * with the usual HISTCONTROL). Idempotent; keeps the user's own
+ * PROMPT_COMMAND / precmd hooks. sh, dash and ash answer with `N` (no hook).
+ */
+export const HOOK_LINE =
+  ` if [ -n "$ZSH_VERSION" ]; then __nt_pc(){ printf '\\033]6973;D;%s\\007' "$?"; };` +
+  ` (( \${precmd_functions[(I)__nt_pc]} )) || precmd_functions=(__nt_pc $precmd_functions);` +
+  ` elif [ -n "$BASH_VERSION" ]; then __nt_pc(){ local s=$?; printf '\\033]6973;D;%s\\007' "$s"; return $s; };` +
+  ` case ";$PROMPT_COMMAND;" in *";__nt_pc;"*) ;; *) PROMPT_COMMAND="__nt_pc\${PROMPT_COMMAND:+;$PROMPT_COMMAND}";; esac;` +
+  ` else printf '\\033]6973;N\\007'; fi`
+
+/** A shell prompt that the hook can be typed into (bash/zsh/sh style). */
+const SHELL_PROMPT = /[$#%] $/
+/** Any prompt-looking line end: shells, `mysql> `, RouterOS `] > `, Cisco `Router#`. */
+const ANY_PROMPT = /(?:[$#%>] |[\w)\]-][#>])$/
+/** A full-screen pager left at its prompt (less -X, more, systemd's pager). */
+const PAGER_LINE = /^(?::|\(END\)|--More--.*|lines \d+-\d+.*|.*\(press RETURN\))\s*$/
+/** The command waits for a password or similar answer from the user. */
+const ASKS_INPUT = /(password|passphrase|kata sandi|\[y\/n\]|\(yes\/no[^)]*\))[^\n]*[:?]\s*$/i
+
+const OUTPUT_MAX = 64 * 1024
+const HOOK_WAIT_MS = 3000
+const POLL_MS = 120
+const AUTO_TIMEOUT_MS = 30_000
+const APPROVED_TIMEOUT_MS = 120_000
+/** never wait for an answer to a password prompt longer than this */
+const INPUT_MAX_MS = 10 * 60_000
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** Turns captured terminal bytes into plain lines: CR overwrites, ANSI stays for stripAnsi later. */
+export function terminalText(raw: string): string {
+  return raw
+    .split('\n')
+    .map((l) => {
+      const parts = l.replace(/\r+$/, '').split('\r')
+      return parts[parts.length - 1]
+    })
+    .join('\n')
+}
+
+interface Running {
+  id: string
+  /** bytes the command printed, after the echo of the command line */
+  out: string
+  /** the shell echoed the command and the Enter: output starts after it */
+  echoDone: boolean
+  truncated: boolean
+  exitCode: number | null
+  done: boolean
+}
+
+export class TerminalAgent {
+  /** unknown: not tried in this shell yet; on: markers arrive; off: basic mode */
+  hook: 'unknown' | 'on' | 'off' = 'unknown'
+  private deps: TermAgentDeps
+  private carry: Uint8Array = new Uint8Array(0)
+  private decoder = new TextDecoder()
+  private lastOutputAt = 0
+  /** a marker came and nobody pressed Enter since */
+  private atPrompt = false
+  /** cursor line when the marked prompt settled, before anyone typed */
+  private promptText: string | null = null
+  private typedSincePrompt = false
+  /** hiding the hook line: bytes are held back until its marker */
+  private hiding: { held: Uint8Array[]; until: number } | null = null
+  private cmd: Running | null = null
+  private cancelled = new Set<string>()
+  private busy = false
+  /** bumped by reset(): waits from an ended session give up */
+  private gen = 0
+
+  constructor(deps: TermAgentDeps) {
+    this.deps = deps
+  }
+
+  /** New session: forget everything learned about the old shell. */
+  reset() {
+    this.gen++
+    this.busy = false
+    this.hook = 'unknown'
+    this.carry = new Uint8Array(0)
+    this.atPrompt = false
+    this.promptText = null
+    this.typedSincePrompt = false
+    this.hiding = null
+    if (this.cmd) this.cmd.done = true
+    this.cmd = null
+    this.cancelled.clear()
+  }
+
+  /** Keystrokes the user typed into the terminal. */
+  userInput(data: string) {
+    if (this.atPrompt) this.typedSincePrompt = true
+    if (data.includes('\r')) {
+      this.atPrompt = false
+      this.promptText = null
+    }
+  }
+
+  /** Every output chunk, before xterm: returns the bytes to show. */
+  filter(chunk: Uint8Array): Uint8Array {
+    let data = chunk
+    if (this.carry.length) {
+      data = new Uint8Array(this.carry.length + chunk.length)
+      data.set(this.carry)
+      data.set(chunk, this.carry.length)
+      this.carry = new Uint8Array(0)
+    }
+    const shown: Uint8Array[] = []
+    let i = 0
+    while (i < data.length) {
+      const esc = data.indexOf(0x1b, i)
+      if (esc < 0) {
+        this.consume(data.subarray(i), shown)
+        break
+      }
+      this.consume(data.subarray(i, esc), shown)
+      const avail = data.length - esc
+      let prefix = true
+      for (let k = 0; k < Math.min(avail, MARK_BYTES.length); k++) {
+        if (data[esc + k] !== MARK_BYTES[k]) {
+          prefix = false
+          break
+        }
+      }
+      if (!prefix) {
+        this.consume(data.subarray(esc, esc + 1), shown)
+        i = esc + 1
+        continue
+      }
+      const end = avail >= MARK_BYTES.length ? data.indexOf(0x07, esc + MARK_BYTES.length) : -1
+      if (end < 0) {
+        if (avail > 64) {
+          // not one of ours after all
+          this.consume(data.subarray(esc, esc + 1), shown)
+          i = esc + 1
+          continue
+        }
+        this.carry = data.slice(esc)
+        break
+      }
+      const body = new TextDecoder().decode(data.subarray(esc + MARK_BYTES.length, end))
+      this.marker(body, shown)
+      i = end + 1
+    }
+    return concat(shown)
+  }
+
+  private consume(b: Uint8Array, shown: Uint8Array[]) {
+    if (!b.length) return
+    this.lastOutputAt = Date.now()
+    if (this.hiding) {
+      this.hiding.held.push(b.slice())
+      return
+    }
+    shown.push(b)
+    const c = this.cmd
+    if (!c || c.done) return
+    let text = this.decoder.decode(b, { stream: true })
+    if (!c.echoDone) {
+      const nl = text.indexOf('\n')
+      if (nl < 0) return
+      c.echoDone = true
+      text = text.slice(nl + 1)
+    }
+    c.out += text
+    if (c.out.length > OUTPUT_MAX) {
+      c.out = c.out.slice(c.out.length - OUTPUT_MAX)
+      c.truncated = true
+    }
+  }
+
+  private marker(body: string, shown: Uint8Array[]) {
+    const hooked = body.startsWith('D')
+    if (this.hiding) {
+      // The hook line ran: drop its echo, show a notice where the old prompt was.
+      this.hiding = null
+      this.hook = hooked ? 'on' : 'off'
+      const notice = this.deps.hookNotice(hooked)
+      shown.push(new TextEncoder().encode(`\r\x1b[2K\x1b[90m${notice}\x1b[0m\r\n`))
+    }
+    if (!hooked) return
+    this.hook = 'on'
+    this.atPrompt = true
+    this.promptText = null
+    this.typedSincePrompt = false
+    const c = this.cmd
+    if (c && !c.done) {
+      const code = Number(body.split(';')[1])
+      c.exitCode = Number.isFinite(code) ? code : null
+      c.done = true
+    }
+  }
+
+  /** The prompt is showing, nothing is typed on it, and no full-screen program runs. */
+  private idle(): boolean {
+    const s = this.deps.snapshot()
+    if (!s || s.alternate) return false
+    const quiet = Date.now() - this.lastOutputAt
+    if (this.hook === 'on' && this.atPrompt) {
+      // the whole line as the prompt left it (zsh may print a right prompt after the cursor)
+      const line = `${s.beforeCursor}\u0000${s.afterCursor}`
+      if (this.promptText === null && !this.typedSincePrompt && quiet >= 150) this.promptText = line
+      if (quiet < 200) return false
+      return this.promptText !== null ? line === this.promptText : !this.typedSincePrompt && !s.afterCursor.trim()
+    }
+    if (s.afterCursor.trim()) return false
+    if (quiet >= 800 && ANY_PROMPT.test(s.beforeCursor)) {
+      // the hooked shell is not the one at this prompt any more (sudo -i, su, ssh, mysql)
+      if (this.hook === 'on') this.hook = 'unknown'
+      return true
+    }
+    return false
+  }
+
+  private stopped(id: string, gen: number) {
+    return this.cancelled.has(id) || gen !== this.gen
+  }
+
+  /** Waits until the terminal can take a command. */
+  private async waitIdle(id: string, onState?: (s: TermRunState) => void): Promise<boolean> {
+    const gen = this.gen
+    let told = false
+    while (!this.idle()) {
+      if (this.stopped(id, gen)) return false
+      if (!told) {
+        onState?.('waiting')
+        told = true
+      }
+      await sleep(POLL_MS)
+    }
+    return !this.stopped(id, gen)
+  }
+
+  /**
+   * Waits for the prompt and installs the hook in a bash/zsh shell that does
+   * not have it yet. Called before deciding whether a command may run
+   * without approval.
+   */
+  async prepare(id: string, onState?: (s: TermRunState) => void): Promise<void> {
+    if (!(await this.waitIdle(id, onState))) return
+    if (this.hook !== 'unknown' || this.busy) return
+    const s = this.deps.snapshot()
+    if (!s || !SHELL_PROMPT.test(s.beforeCursor)) {
+      this.hook = 'off'
+      return
+    }
+    this.busy = true
+    try {
+      this.hiding = { held: [], until: Date.now() + HOOK_WAIT_MS }
+      this.atPrompt = false
+      this.deps.send(`${HOOK_LINE}\r`)
+      while (this.hiding && Date.now() < this.hiding.until) await sleep(POLL_MS)
+      if (this.hiding) {
+        // No marker: not a shell we know. Show what it printed and use basic mode.
+        const held = concat(this.hiding.held)
+        this.hiding = null
+        this.hook = 'off'
+        this.flush(held)
+      }
+      await this.waitIdle(id, onState)
+    } finally {
+      this.busy = false
+    }
+  }
+
+  /** Held bytes that must still reach the terminal (set by the owner). */
+  flush: (bytes: Uint8Array) => void = () => {}
+
+  /** Read-only commands may run without asking only at a hooked bash/zsh prompt. */
+  autoAllowed(): boolean {
+    return this.hook === 'on'
+  }
+
+  cancel(id: string) {
+    this.cancelled.add(id)
+    if (this.cancelled.size > 256) this.cancelled = new Set([id])
+  }
+
+  /** Types one command line and collects what it prints until the prompt returns. */
+  async run(id: string, command: string, opts: { auto?: boolean; onState?: (s: TermRunState) => void } = {}): Promise<TermOutput> {
+    const started = Date.now()
+    const gen = this.gen
+    const result = (over: Partial<TermOutput>): TermOutput => ({
+      stdout: '',
+      stderr: '',
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      cancelled: false,
+      truncated: false,
+      durationMs: Date.now() - started,
+      ...over,
+    })
+    if (command.includes('\n') || command.includes('\r')) throw new Error('one line only')
+    await this.prepare(id, opts.onState)
+    if (!(await this.waitIdle(id, opts.onState))) return result({ cancelled: true, note: 'cancelled before it was typed' })
+    if (this.busy) throw new Error('the terminal is busy with another AI command')
+    this.busy = true
+    const marked = this.hook === 'on' && this.atPrompt
+    const promptBefore = this.deps.snapshot()?.beforeCursor ?? ''
+    const c: Running = { id, out: '', echoDone: false, truncated: false, exitCode: null, done: false }
+    this.cmd = c
+    this.decoder = new TextDecoder()
+    this.atPrompt = false
+    this.promptText = null
+    opts.onState?.('running')
+    this.deps.send(`${command}\r`)
+
+    let deadline = Date.now() + (opts.auto ? AUTO_TIMEOUT_MS : APPROVED_TIMEOUT_MS)
+    let note: string | undefined
+    let timedOut = false
+    let cancelled = false
+    let asking = false
+    try {
+      while (!c.done) {
+        await sleep(POLL_MS)
+        if (c.done) break
+        const quiet = Date.now() - this.lastOutputAt
+        const s = this.deps.snapshot()
+        const line = s ? s.beforeCursor + s.afterCursor : ''
+        // basic mode, or the shell changed under the hook: the prompt came back
+        if (s && !s.alternate && c.echoDone && !s.afterCursor.trim()) {
+          const same = s.beforeCursor === promptBefore && quiet >= 800
+          const other = !marked && quiet >= 2000 && ANY_PROMPT.test(s.beforeCursor)
+          const lost = marked && quiet >= 3000 && (s.beforeCursor === promptBefore || ANY_PROMPT.test(s.beforeCursor))
+          if (same || other || lost) {
+            if (marked) this.hook = 'unknown'
+            c.done = true
+            break
+          }
+        }
+        // a pager waits for a key: leave it and say only the first screen came through
+        if (quiet >= 800 && PAGER_LINE.test(line.trim())) {
+          this.deps.send('q')
+          note = 'a pager opened and was closed with q; only the first screen is shown. Disable the pager (--no-pager, | cat).'
+          deadline = Math.max(deadline, Date.now() + 5000)
+          continue
+        }
+        const waitingForUser = quiet >= 300 && ASKS_INPUT.test(line)
+        if (waitingForUser !== asking) {
+          asking = waitingForUser
+          opts.onState?.(asking ? 'input' : 'running')
+        }
+        if (asking) deadline = Math.min(Math.max(deadline, Date.now() + 30_000), started + INPUT_MAX_MS)
+        if (gen !== this.gen) {
+          cancelled = true
+          break
+        }
+        const stop = this.stopped(id, gen)
+        if (stop || Date.now() > deadline) {
+          if (stop) cancelled = true
+          else timedOut = true
+          await this.interrupt(c)
+          break
+        }
+      }
+    } finally {
+      c.done = true
+      if (gen === this.gen) {
+        this.cmd = null
+        this.busy = false
+      }
+    }
+    let out = terminalText(c.out)
+    // the prompt that came back is not output
+    if (!marked || c.exitCode === null) {
+      const lines = out.split('\n')
+      if (lines.length && ANY_PROMPT.test(lines[lines.length - 1])) lines.pop()
+      out = lines.join('\n')
+    }
+    if (timedOut) note = `still running after ${(deadline - started) / 1000 | 0} s: sent q and Ctrl-C to the terminal`
+    if (cancelled) note = 'stopped by the user: sent q and Ctrl-C to the terminal'
+    if (!marked && !timedOut && !cancelled) note ??= 'basic terminal mode: the exit code is not known'
+    return result({ stdout: out, exitCode: c.exitCode, timedOut, cancelled, truncated: c.truncated, note })
+  }
+
+  /** `q` closes pagers and full-screen tools; Ctrl-C a little later stops the rest. */
+  private async interrupt(c: Running) {
+    this.deps.send('q')
+    await sleep(300)
+    if (c.done) return
+    // Separate writes: a ^C in the same write would flush the q from the tty queue.
+    this.deps.send('\x03')
+    const until = Date.now() + 2000
+    while (!c.done && Date.now() < until) await sleep(POLL_MS)
+  }
+}
+
+function concat(parts: Uint8Array[]): Uint8Array {
+  if (parts.length === 1) return parts[0]
+  const n = parts.reduce((a, p) => a + p.length, 0)
+  const out = new Uint8Array(n)
+  let o = 0
+  for (const p of parts) {
+    out.set(p, o)
+    o += p.length
+  }
+  return out
+}

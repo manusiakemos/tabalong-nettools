@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, CircleCheck, CircleX, LoaderCircle, Play, ShieldCheck, TriangleAlert, X } from 'lucide-vue-next'
+import { ChevronDown, CircleCheck, CircleX, KeyRound, LoaderCircle, Play, ShieldCheck, TriangleAlert, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { isRisky, type AiToolRun } from '@/lib/ai'
 import { fmtDuration, stripAnsi } from '@/lib/format'
@@ -29,6 +29,10 @@ const statusText = computed(() => {
   switch (r.status) {
     case 'queued':
       return r.auto ? t('ai.tool.autoQueued') : t('ai.tool.queued')
+    case 'waiting':
+      return t('ai.tool.waiting')
+    case 'input':
+      return t('ai.tool.input')
     case 'pending':
       return t('ai.tool.pending')
     case 'running':
@@ -41,8 +45,8 @@ const statusText = computed(() => {
       return r.error ?? t('ai.tool.error')
     default:
       if (!o) return ''
-      if (o.timedOut) return t('ai.tool.timedOut')
-      return `${o.exitCode !== null ? t('ai.tool.exit', { code: o.exitCode }) : o.signal ?? ''} · ${fmtDuration(o.durationMs)}`
+      if (o.timedOut) return o.note ? t('ai.tool.timedOutTerminal') : t('ai.tool.timedOut')
+      return `${o.exitCode !== null ? t('ai.tool.exit', { code: o.exitCode }) : (o.signal ?? t('ai.tool.finished'))} · ${fmtDuration(o.durationMs)}`
   }
 })
 </script>
@@ -65,7 +69,8 @@ const statusText = computed(() => {
         {{ t('ai.risky') }}
       </span>
       <span class="inline-flex min-w-0 items-center gap-1" :class="failed ? 'text-accent-red' : 'opacity-80'">
-        <LoaderCircle v-if="run.status === 'running'" class="size-3.5 animate-spin" />
+        <LoaderCircle v-if="run.status === 'running' || run.status === 'waiting'" class="size-3.5 animate-spin" />
+        <KeyRound v-else-if="run.status === 'input'" class="size-3.5 text-accent-yellow" />
         <CircleCheck v-else-if="run.status === 'done' && !failed" class="size-3.5 text-accent-green" />
         <CircleX v-else-if="failed" class="size-3.5" />
         <span class="truncate">{{ statusText }}</span>

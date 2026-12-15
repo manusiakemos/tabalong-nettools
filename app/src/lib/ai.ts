@@ -6,6 +6,7 @@ import MarkdownIt from 'markdown-it'
 import { i18n } from '@/i18n'
 import { stripAnsi } from './format'
 import type { AiToolCall, AiToolSpec, ExecOutput } from './ipc'
+import type { TermRunState } from './termAgent'
 
 export type AiMode = 'ssh' | 'result' | 'general'
 
@@ -31,9 +32,13 @@ export interface AiToolRun {
   reason: string
   /** read-only: ran without asking */
   auto: boolean
-  /** queued: the answer is still streaming; pending: waiting for the user's approval */
-  status: 'queued' | 'pending' | 'running' | 'done' | 'denied' | 'cancelled' | 'error'
-  output?: ExecOutput
+  /**
+   * queued: the answer is still streaming; waiting: the terminal is busy (a
+   * program runs or text is typed); pending: waiting for the user's approval;
+   * input: the command asks the user something in the terminal (sudo password)
+   */
+  status: 'queued' | 'waiting' | 'pending' | 'running' | 'input' | 'done' | 'denied' | 'cancelled' | 'error'
+  output?: ExecOutput & { note?: string }
   error?: string
 }
 
@@ -56,28 +61,48 @@ export interface AiMsg {
   toolName?: string
 }
 
-/** Runs commands for the model (SSH exec on the open session). */
+/**
+ * Runs commands for the model on the open SSH session: typed into the
+ * user's terminal (`terminal`), or on a separate exec channel (`exec`).
+ */
 export interface AiCommandRunner {
-  run: (command: string, execId: string) => Promise<ExecOutput>
+  kind: 'terminal' | 'exec'
+  run: (
+    command: string,
+    execId: string,
+    opts?: { auto?: boolean; onState?: (s: TermRunState) => void },
+  ) => Promise<ExecOutput & { note?: string }>
   cancel: (execId: string) => void
+  /** waits until the runner can take a command (terminal at its prompt) */
+  prepare?: (execId: string, onState?: (s: TermRunState) => void) => Promise<void>
+  /** whether read-only commands may run without asking right now */
+  autoAllowed?: () => boolean
 }
 
 export const RUN_COMMAND = 'run_command'
 
-export const RUN_COMMAND_TOOL: AiToolSpec = {
-  name: RUN_COMMAND,
-  description:
-    'Run a shell command on the connected server over SSH and get its exit code, stdout and stderr. ' +
-    'Runs without a TTY in a fresh non-interactive shell, with a 30 second timeout. ' +
-    "Read-only commands run immediately; anything else waits for the user's approval.",
-  parameters: {
-    type: 'object',
-    properties: {
-      command: { type: 'string', description: 'The shell command to run.' },
-      reason: { type: 'string', description: 'One short sentence: why this command is needed.' },
-    },
-    required: ['command'],
+const RUN_COMMAND_PARAMS = {
+  type: 'object',
+  properties: {
+    command: { type: 'string', description: 'The shell command to run.' },
+    reason: { type: 'string', description: 'One short sentence: why this command is needed.' },
   },
+  required: ['command'],
+}
+
+export function runCommandTool(kind: AiCommandRunner['kind']): AiToolSpec {
+  return {
+    name: RUN_COMMAND,
+    description:
+      kind === 'terminal'
+        ? "Type one shell command line into the user's open SSH terminal (the user watches it run) and get what it printed and, " +
+          'in bash/zsh, its exit code. Same interactive shell for every call: cd, environment and sudo -i carry over. ' +
+          "Read-only commands run immediately; anything else waits for the user's approval."
+        : 'Run a shell command on the connected server over SSH and get its exit code, stdout and stderr. ' +
+          'Runs without a TTY in a fresh non-interactive shell, with a 30 second timeout. ' +
+          "Read-only commands run immediately; anything else waits for the user's approval.",
+    parameters: RUN_COMMAND_PARAMS,
+  }
 }
 
 /** Upper bound for each output stream sent back to the model (characters, the end is kept). */
@@ -90,11 +115,12 @@ export function toolResultText(run: AiToolRun): string {
   if (run.status === 'error' || !run.output) return `Could not run the command: ${run.error ?? 'unknown error'}`
   const o = run.output
   const lines: string[] = []
-  if (o.timedOut)
+  if (o.exitCode !== null && !o.timedOut && !o.cancelled) lines.push(`exit_code: ${o.exitCode}`)
+  if (o.note) lines.push(`note: ${o.note}`)
+  else if (o.timedOut)
     lines.push('status: stopped waiting after 30 s; the command may still be running on the server. Use a bounded variant (e.g. -c, -n, --no-pager)')
   else if (o.cancelled) lines.push('status: cancelled by the user; the command may still be running on the server')
-  else if (o.exitCode !== null) lines.push(`exit_code: ${o.exitCode}`)
-  else if (o.signal) lines.push(`signal: ${o.signal}`)
+  else if (o.exitCode === null && o.signal) lines.push(`signal: ${o.signal}`)
   const out = tail(stripAnsi(o.stdout), TOOL_OUTPUT_MAX)
   const err = tail(stripAnsi(o.stderr), TOOL_OUTPUT_MAX)
   if (out.text.trim()) lines.push(`stdout${out.cut || o.truncated ? ' (end only)' : ''}:\n${out.text}`)
@@ -115,11 +141,26 @@ const BASE =
   'You are the network assistant inside Tabalong NetTools, a network diagnostics app used by IT staff ' +
   '(ping, traceroute, DNS, port scan, whois, telnet, SSH, SFTP, LAN scan, HTTP benchmark). ' +
   'Be concise and practical. Use Markdown. Put every shell command in a fenced code block with a language tag. ' +
-  'Never claim you ran anything yourself. If information is missing, say what to check next.'
+  'Never claim you ran anything you did not run. If information is missing, say what to check next.'
 
-export function systemPrompt(mode: AiMode, extra?: { host?: string }): string {
+export function systemPrompt(mode: AiMode, extra?: { host?: string; runner?: AiCommandRunner['kind'] }): string {
   const parts = [BASE, `Always answer in ${language()}.`]
-  if (mode === 'ssh') {
+  if (mode === 'ssh' && extra?.runner === 'terminal') {
+    parts.push(
+      `You are connected to the user's open SSH session${extra.host ? ` (${extra.host})` : ''} and run commands there yourself ` +
+        `with the ${RUN_COMMAND} tool: each command is typed into the user's own terminal, so they watch it run. ` +
+        'Never say you cannot connect or run commands, and do not ask the user to run what you can run. ' +
+        'It is the same interactive shell every time (a real TTY): cd, environment, su and sudo -i carry over, so mind where you are. ' +
+        'Send exactly one line per call (join steps with && or ;). Pagers and full-screen programs block the terminal: always use ' +
+        '--no-pager or | cat (systemctl, journalctl, git, dpkg -l), ping -c 4, top -b -n 1, and never open editors, less, watch or follow modes. ' +
+        'A command that waits for input is stopped with q and Ctrl-C after 30 s (read-only) or 120 s (approved). ' +
+        'If sudo asks for a password, the user types it in the terminal; prefer sudo -n when a password may not be wanted. ' +
+        'Read-only commands run immediately; anything else waits for the user to approve, so say why before calling a command ' +
+        'that changes the system, and warn clearly about anything that deletes data, restarts services, or can lock the user out ' +
+        '(firewall, sshd, network). Investigate step by step, one command per call, and finish with a short conclusion that cites the evidence. ' +
+        'When you show commands for the user to keep, put them in fenced code blocks.',
+    )
+  } else if (mode === 'ssh') {
     parts.push(
       `You are connected to the user's open SSH session${extra?.host ? ` (${extra.host})` : ''} and can run commands there yourself ` +
         `with the ${RUN_COMMAND} tool. Never say you cannot connect or run commands, and do not ask the user to run what you can run. ` +
