@@ -33,6 +33,8 @@ pub struct SshState {
     transfers: Mutex<HashMap<String, CancellationToken>>,
     /// Running AI commands (`ssh_exec`) by exec id.
     execs: Mutex<HashMap<String, CancellationToken>>,
+    /// Exec ids cancelled before `ssh_exec` registered them (Stop right at the start).
+    early_cancels: Mutex<std::collections::HashSet<String>>,
     /// Whether the OS keychain could be opened.
     pub keychain: bool,
 }
@@ -359,24 +361,52 @@ pub async fn ssh_exec(
     let timeout = timeout_ms
         .unwrap_or(EXEC_DEFAULT_TIMEOUT_MS)
         .clamp(1_000, EXEC_MAX_TIMEOUT_MS);
+    if exec_id.is_empty() || exec_id.len() > 128 {
+        return Err("invalid exec id".into());
+    }
     let cancel = CancellationToken::new();
     lock(&state.ssh.execs).insert(exec_id.clone(), cancel.clone());
-    let out = conn
-        .exec(
-            command,
-            std::time::Duration::from_millis(timeout),
-            EXEC_MAX_OUTPUT,
-            &cancel,
-        )
-        .await;
-    lock(&state.ssh.execs).remove(&exec_id);
-    out.map_err(|e| e.to_string())
+    if lock(&state.ssh.early_cancels).remove(&exec_id) {
+        cancel.cancel();
+    }
+    // removes the entry even if this future is dropped
+    let _guard = ExecGuard {
+        execs: &state.ssh.execs,
+        id: exec_id,
+    };
+    conn.exec(
+        command,
+        std::time::Duration::from_millis(timeout),
+        EXEC_MAX_OUTPUT,
+        &cancel,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+struct ExecGuard<'a> {
+    execs: &'a Mutex<HashMap<String, CancellationToken>>,
+    id: String,
+}
+
+impl Drop for ExecGuard<'_> {
+    fn drop(&mut self) {
+        lock(self.execs).remove(&self.id);
+    }
 }
 
 #[tauri::command]
 pub fn ssh_exec_cancel(state: State<'_, AppState>, exec_id: String) {
-    if let Some(c) = lock(&state.ssh.execs).remove(&exec_id) {
-        c.cancel();
+    match lock(&state.ssh.execs).remove(&exec_id) {
+        Some(c) => c.cancel(),
+        None => {
+            let mut early = lock(&state.ssh.early_cancels);
+            // bounded: ids of commands that already finished are never removed otherwise
+            if early.len() > 256 {
+                early.clear();
+            }
+            early.insert(exec_id);
+        }
     }
 }
 

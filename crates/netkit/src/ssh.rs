@@ -342,21 +342,36 @@ impl SshConn {
         if self.closed.is_cancelled() {
             return Err(Error::Other("the SSH session has ended".into()));
         }
-        let mut channel = self
-            .handle
-            .channel_open_session()
-            .await
-            .map_err(|e| Error::Other(format!("exec: {e}")))?;
-        channel
-            .exec(true, command)
-            .await
-            .map_err(|e| Error::Other(format!("exec: {e}")))?;
         let started = Instant::now();
-        let mut out = ExecOutput::default();
-        // bytes first, decoded once at the end, so UTF-8 split across packets stays intact
-        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         let deadline = tokio::time::sleep(timeout);
         tokio::pin!(deadline);
+        let mut out = ExecOutput::default();
+
+        // Opening the channel and the exec request are bounded too: a server
+        // that never answers must not hang the call.
+        let open = async {
+            let channel = self.handle.channel_open_session().await?;
+            channel.exec(true, command).await?;
+            Ok::<_, russh::Error>(channel)
+        };
+        let mut channel = tokio::select! {
+            r = open => r.map_err(|e| Error::Other(format!("exec: {e}")))?,
+            _ = &mut deadline => {
+                out.timed_out = true;
+                out.duration_ms = started.elapsed().as_millis() as u64;
+                return Ok(out);
+            }
+            _ = cancel.cancelled() => {
+                out.cancelled = true;
+                out.duration_ms = started.elapsed().as_millis() as u64;
+                return Ok(out);
+            }
+            _ = self.closed.cancelled() => return Err(Error::Other("the SSH session has ended".into())),
+        };
+
+        // bytes first, decoded once at the end, so UTF-8 split across packets stays intact
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut stopped = false;
         loop {
             tokio::select! {
                 msg = channel.wait() => match msg {
@@ -366,19 +381,31 @@ impl SshConn {
                     }
                     Some(ChannelMsg::ExitStatus { exit_status }) => out.exit_code = Some(exit_status),
                     Some(ChannelMsg::ExitSignal { signal_name, .. }) => out.signal = Some(format!("{signal_name:?}")),
+                    // the server refused the exec request (e.g. network gear without a shell)
+                    Some(ChannelMsg::Failure) => {
+                        let _ = channel.close().await;
+                        return Err(Error::Other("the server refused to run commands on a separate channel".into()));
+                    }
                     Some(ChannelMsg::Close) | None => break,
                     Some(_) => {}
                 },
                 _ = &mut deadline => {
                     out.timed_out = true;
+                    stopped = true;
                     break;
                 }
                 _ = cancel.cancelled() => {
                     out.cancelled = true;
+                    stopped = true;
                     break;
                 }
                 _ = self.closed.cancelled() => return Err(Error::Other("the SSH session has ended".into())),
             }
+        }
+        if stopped {
+            // Without a PTY, closing the channel alone does not stop the
+            // process; servers that honour signal requests kill it now.
+            let _ = channel.signal(russh::Sig::KILL).await;
         }
         let _ = channel.close().await;
         out.stdout = String::from_utf8_lossy(&stdout).into_owned();

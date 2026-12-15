@@ -139,6 +139,9 @@ fn block_turns(kind: Kind, messages: &[ChatMessage]) -> Vec<(&'static str, Vec<V
                 let mut b = text_block(kind, text);
                 b.extend(m.tool_calls.iter().map(|c| {
                     let mut part = json!({ "functionCall": { "name": c.name, "args": c.arguments } });
+                    if !c.id.starts_with(LOCAL_ID) {
+                        part["functionCall"]["id"] = Value::String(c.id.clone());
+                    }
                     // Gemini 3 rejects a function call sent back without its signature.
                     if let Some(sig) = &c.signature {
                         part["thoughtSignature"] = Value::String(sig.clone());
@@ -147,15 +150,19 @@ fn block_turns(kind: Kind, messages: &[ChatMessage]) -> Vec<(&'static str, Vec<V
                 }));
                 ("model", b)
             }
-            (_, Role::Tool) => (
-                "user",
-                vec![json!({
+            (_, Role::Tool) => {
+                let mut part = json!({
                     "functionResponse": {
                         "name": m.name.clone().unwrap_or_default(),
                         "response": { "output": text },
                     }
-                })],
-            ),
+                });
+                // echo ids Gemini sent itself, never ones made up here
+                if let Some(id) = m.tool_call_id.as_deref().filter(|id| !id.starts_with(LOCAL_ID)) {
+                    part["functionResponse"]["id"] = Value::String(id.to_string());
+                }
+                ("user", vec![part])
+            }
         };
         if blocks.is_empty() {
             continue;
@@ -303,8 +310,23 @@ fn parse_args(raw: &str) -> Value {
     if raw.is_empty() {
         return json!({});
     }
-    serde_json::from_str(raw).unwrap_or_else(|_| json!({ "_raw": raw }))
+    match serde_json::from_str::<Value>(raw) {
+        Ok(v) if v.is_object() => v,
+        _ => json!({ "_raw": raw }),
+    }
 }
+
+/// Arguments that are not an object (Gemini `args: null`, ...) become `{}` / `{ "_raw": ... }`.
+fn object_args(v: Option<&Value>) -> Value {
+    match v {
+        Some(v) if v.is_object() => v.clone(),
+        None | Some(Value::Null) => json!({}),
+        Some(v) => json!({ "_raw": v.to_string() }),
+    }
+}
+
+/// Prefix of ids generated here; Gemini only gets back ids it sent itself.
+const LOCAL_ID: &str = "nt_";
 
 /// Turns SSE events into answer pieces. Tool call arguments stream in
 /// fragments (OpenAI, Anthropic), so calls are assembled here and emitted
@@ -313,7 +335,9 @@ pub struct StreamState {
     kind: Kind,
     /// index -> (id, name, arguments so far)
     calls: BTreeMap<u64, (String, String, String)>,
-    /// ids for calls the provider sent without one (Gemini)
+    /// ids for calls the provider sent without one: random per request, so
+    /// they never repeat across rounds of one conversation
+    prefix: String,
     seq: usize,
 }
 
@@ -322,13 +346,14 @@ impl StreamState {
         Self {
             kind,
             calls: BTreeMap::new(),
+            prefix: format!("{LOCAL_ID}{}_", &uuid::Uuid::new_v4().simple().to_string()[..8]),
             seq: 0,
         }
     }
 
     fn next_id(&mut self) -> String {
         self.seq += 1;
-        format!("call_{}", self.seq)
+        format!("{}{}", self.prefix, self.seq)
     }
 
     /// Calls still being assembled when the stream ends.
@@ -376,28 +401,39 @@ impl StreamState {
         {
             out.push(Piece::Text(t.to_string()));
         }
-        for tc in choice
+        let deltas: Vec<Value> = choice
             .pointer("/delta/tool_calls")
             .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let index = tc.get("index").and_then(Value::as_u64).unwrap_or(0);
-            let id = tc.get("id").and_then(Value::as_str).map(String::from);
-            let entry = match self.calls.get_mut(&index) {
-                Some(e) => e,
-                None => {
-                    let id = id.clone().unwrap_or_else(|| self.next_id());
-                    self.calls.entry(index).or_insert((id, String::new(), String::new()))
-                }
-            };
-            if let Some(id) = id
-                && !id.is_empty()
+            .cloned()
+            .unwrap_or_default();
+        for (pos, tc) in deltas.iter().enumerate() {
+            let id = tc
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            // Some compatible servers omit `index`: fall back to the position,
+            // and a new id at a used index starts a new call.
+            let mut index = tc.get("index").and_then(Value::as_u64).unwrap_or(pos as u64);
+            if let (Some(id), Some(existing)) = (&id, self.calls.get(&index))
+                && !existing.0.starts_with(LOCAL_ID)
+                && existing.0 != *id
             {
+                index = self.calls.keys().next_back().map_or(0, |k| k + 1);
+            }
+            if !self.calls.contains_key(&index) {
+                let new_id = id.clone().unwrap_or_else(|| self.next_id());
+                self.calls.insert(index, (new_id, String::new(), String::new()));
+            }
+            let entry = self.calls.get_mut(&index).expect("inserted above");
+            if let Some(id) = id {
                 entry.0 = id;
             }
-            if let Some(n) = tc.pointer("/function/name").and_then(Value::as_str) {
-                entry.1.push_str(n);
+            // the name comes whole; some servers repeat it in every chunk
+            if let Some(n) = tc.pointer("/function/name").and_then(Value::as_str)
+                && entry.1.is_empty()
+            {
+                entry.1 = n.to_string();
             }
             if let Some(a) = tc.pointer("/function/arguments").and_then(Value::as_str) {
                 entry.2.push_str(a);
@@ -491,7 +527,7 @@ impl StreamState {
                 out.push(Piece::Tool(ToolCall {
                     id,
                     name: fc.get("name").and_then(Value::as_str).unwrap_or_default().to_string(),
-                    arguments: fc.get("args").cloned().unwrap_or_else(|| json!({})),
+                    arguments: object_args(fc.get("args")),
                     signature: part.get("thoughtSignature").and_then(Value::as_str).map(String::from),
                 }));
                 continue;
@@ -813,7 +849,7 @@ mod tests {
             ),
             vec![
                 Piece::Tool(ToolCall {
-                    id: "call_1".into(),
+                    id: format!("{}1", st.prefix),
                     name: "run_command".into(),
                     arguments: json!({ "command": "uptime" }),
                     signature: Some("s1".into())
@@ -821,6 +857,47 @@ mod tests {
                 Piece::Stop(Some("STOP".into())),
             ]
         );
+    }
+
+    #[test]
+    fn gemini_ids_and_prefix() {
+        let p = provider(Kind::Gemini, "https://g/v1beta", "gemini-x");
+        let r = chat_request(&p, Some("k"), "", &tool_round(), &tools());
+        let c = r.body["contents"].as_array().unwrap();
+        // c1 came from the provider (not made up here): echoed on both sides
+        assert_eq!(c[1]["parts"][1]["functionCall"]["id"], "c1");
+        assert_eq!(c[2]["parts"][0]["functionResponse"]["id"], "c1");
+        let st = StreamState::new(Kind::Gemini);
+        assert!(st.prefix.starts_with(LOCAL_ID));
+        assert_ne!(StreamState::new(Kind::Gemini).prefix, st.prefix);
+    }
+
+    #[test]
+    fn openai_calls_without_index_stay_separate() {
+        let mut st = StreamState::new(Kind::Openai);
+        let out = feed(
+            &mut st,
+            &[
+                (
+                    "",
+                    r#"{"choices":[{"delta":{"tool_calls":[{"id":"a","function":{"name":"run_command","arguments":"{}"}},{"id":"b","function":{"name":"run_command","arguments":"{}"}}]}}]}"#,
+                ),
+                (
+                    "",
+                    r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"run_command","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#,
+                ),
+            ],
+        );
+        let calls: Vec<(String, String)> = out
+            .into_iter()
+            .filter_map(|p| match p {
+                Piece::Tool(c) => Some((c.id, c.name)),
+                _ => None,
+            })
+            .collect();
+        let ids: Vec<&str> = calls.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, vec!["a", "b", "c"]);
+        assert!(calls.iter().all(|(_, n)| n == "run_command"));
     }
 
     #[test]
@@ -848,6 +925,8 @@ mod tests {
     fn bad_tool_arguments_are_kept_raw() {
         assert_eq!(parse_args("{oops"), json!({ "_raw": "{oops" }));
         assert_eq!(parse_args(""), json!({}));
+        assert_eq!(parse_args("null"), json!({ "_raw": "null" }));
+        assert_eq!(object_args(Some(&Value::Null)), json!({}));
     }
 
     #[test]

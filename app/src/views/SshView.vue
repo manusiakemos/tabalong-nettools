@@ -141,6 +141,8 @@ const { expanded } = useWindowClass()
 const aiOpen = ref(false)
 /** chat history for this session, kept while the panel or sheet is closed */
 const aiHistory = reactive<AiMsg[]>([])
+/** a run still finishing in a closed panel blocks new questions */
+const aiSession = reactive({ busy: false })
 /** bumped (throttled) when output or the selection changes, so the context chips update */
 const aiTick = ref(0)
 let aiTickTimer = 0
@@ -688,6 +690,7 @@ const tabBtn = (active: boolean) =>
           :suggestions="aiSuggestions"
           :history="aiHistory"
           :runner="aiRunner"
+          :session="aiSession"
           can-insert
           @insert="insertCommand"
         />
@@ -704,6 +707,7 @@ const tabBtn = (active: boolean) =>
       :suggestions="aiSuggestions"
       :history="aiHistory"
       :runner="aiRunner"
+      :session="aiSession"
       can-insert
       @insert="insertCommand"
     />

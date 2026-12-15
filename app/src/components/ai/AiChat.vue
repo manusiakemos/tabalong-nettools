@@ -46,6 +46,11 @@ const props = defineProps<{
   history?: AiMsg[]
   /** lets the model run commands (SSH session); read-only ones run without asking */
   runner?: AiCommandRunner
+  /**
+   * Shared with `history`: a run that is still finishing in a previous chat
+   * instance (side panel swapped for the sheet) keeps this one from sending.
+   */
+  session?: { busy: boolean }
 }>()
 const emit = defineEmits<{ insert: [command: string] }>()
 
@@ -59,7 +64,11 @@ const MAX_ROUNDS = 15
 
 const messages: AiMsg[] = props.history ?? reactive<AiMsg[]>([])
 const input = ref('')
-const busy = ref(false)
+const session = props.session ?? reactive({ busy: false })
+const busy = computed({
+  get: () => session.busy,
+  set: (v: boolean) => (session.busy = v),
+})
 const on = reactive<Record<string, boolean>>({})
 const scroller = ref<HTMLElement | null>(null)
 let current: AiStream | null = null
@@ -160,7 +169,10 @@ async function send(text?: string) {
       }
     }
   } catch (e) {
-    if (answer) answer.error = errorMessage(e)
+    if (answer) {
+      answer.error = errorMessage(e)
+      for (const r of answer.tools ?? []) if (r.status === 'queued') r.status = 'cancelled'
+    }
   } finally {
     current = null
     busy.value = false
@@ -168,11 +180,17 @@ async function send(text?: string) {
   }
 }
 
-/** The conversation as the model sees it (failed answers left out). */
+/**
+ * The conversation as the model sees it (failed answers left out). The
+ * window starts at a user turn, never between a tool call and its result,
+ * and always keeps the latest question.
+ */
 function history(): AiChatMessage[] {
-  return messages
-    .filter((m) => m.role !== 'assistant' || (!m.error && (m.content.trim() || m.tools?.length)))
-    .slice(-MAX_HISTORY)
+  const kept = messages.filter((m) => m.role !== 'assistant' || (!m.error && (m.content.trim() || m.tools?.length)))
+  let start = Math.max(0, kept.length - MAX_HISTORY)
+  while (start > 0 && kept[start].role !== 'user') start--
+  return kept
+    .slice(start)
     .map((m) => {
       if (m.role === 'tool') return { role: 'tool', content: m.content, toolCallId: m.toolCallId, name: m.toolName }
       if (m.role === 'assistant' && m.tools?.length) return { role: 'assistant', content: m.content, toolCalls: m.tools.map((r) => r.call) }

@@ -90,8 +90,9 @@ export function toolResultText(run: AiToolRun): string {
   if (run.status === 'error' || !run.output) return `Could not run the command: ${run.error ?? 'unknown error'}`
   const o = run.output
   const lines: string[] = []
-  if (o.timedOut) lines.push('status: timed out (killed after 30 s); use a bounded variant (e.g. -c, -n, --no-pager)')
-  else if (o.cancelled) lines.push('status: cancelled')
+  if (o.timedOut)
+    lines.push('status: stopped waiting after 30 s; the command may still be running on the server. Use a bounded variant (e.g. -c, -n, --no-pager)')
+  else if (o.cancelled) lines.push('status: cancelled by the user; the command may still be running on the server')
   else if (o.exitCode !== null) lines.push(`exit_code: ${o.exitCode}`)
   else if (o.signal) lines.push(`signal: ${o.signal}`)
   const out = tail(stripAnsi(o.stdout), TOOL_OUTPUT_MAX)
@@ -286,155 +287,213 @@ export function isCutShort(reason: string | null): boolean {
 }
 
 // ---------- read-only commands (run without asking) ----------
+//
+// Only commands that cannot change the host, run other programs, or send data
+// anywhere run without the user's approval. Anything that opens a network
+// connection (ping, curl, dig, ...) needs approval too: remote output could
+// steer the model into sending what it has seen to another host.
 
-type ArgCheck = (args: string[]) => boolean
-
-const any: ArgCheck = () => true
-const flagsOnly: ArgCheck = (a) => a.every((x) => x.startsWith('-'))
-const noneOf =
-  (...bad: string[]): ArgCheck =>
-  (a) =>
-    !a.some((x) => bad.some((b) => x === b || x.startsWith(`${b}=`)))
-const firstIn =
-  (...ok: string[]): ArgCheck =>
-  (a) => {
-    const first = a.find((x) => !x.startsWith('-'))
-    return first !== undefined && ok.includes(first)
-  }
-const has =
-  (...need: string[]): ArgCheck =>
-  (a) =>
-    a.some((x) => need.includes(x))
-const notFollow = noneOf('-f', '-F', '--follow')
-
-/** `ip`: show / list forms only. */
-const ipCheck: ArgCheck = (a) => {
-  const words = a.filter((x) => !x.startsWith('-'))
-  if (!words.length) return false
-  const obj = words[0]
-  const verb = words[1]
-  if (!['a', 'addr', 'address', 'l', 'link', 'r', 'route', 'n', 'neigh', 'neighbour', 'rule', 'maddr', 'netns', 'tunnel', 'monitor'].includes(obj)) return false
-  if (obj === 'monitor') return false
-  if (obj === 'route' || obj === 'r') return verb === undefined || ['show', 'list', 'get', 'ls'].includes(verb)
-  return verb === undefined || ['show', 'list', 'ls', 'sh', 's'].includes(verb)
+interface Token {
+  v: string
+  /** has an unquoted glob, brace, `$` or `~` (or `$` in double quotes): the shell may expand it */
+  expands: boolean
 }
 
-/** `curl`: a plain GET or HEAD that writes nothing locally. */
-const curlCheck: ArgCheck = (a) =>
-  !a.some((x) =>
-    /^(-o|-O|-T|-d|-F|-X|-K|--output|--remote-name|--upload-file|--data.*|--form.*|--request|--config|-c|--cookie-jar|-D|--dump-header)$/.test(x) ||
-    /^-[a-zA-Z]*[oOTdFXKcD]/.test(x),
-  )
-
-const iptablesCheck: ArgCheck = (a) =>
-  a.some((x) => /^-[nvx]*[LS][nvx]*$/.test(x) || x === '--list') &&
-  a.every((x) => /^-[nvxLS]+$/.test(x) || ['--list', '--line-numbers', '-t', 'filter', 'nat', 'mangle', 'raw', 'security'].includes(x) || /^[A-Z][A-Z0-9_-]*$/.test(x))
-
-const SYSTEMCTL_RO = ['status', 'is-active', 'is-enabled', 'is-failed', 'is-system-running', 'list-units', 'list-unit-files', 'list-timers', 'list-sockets', 'list-dependencies', 'show', 'cat', 'get-default']
-const DOCKER_RO = ['ps', 'images', 'inspect', 'info', 'version', 'top', 'port', 'logs', 'stats', 'network', 'volume', 'compose']
-
-const READ_ONLY: Record<string, ArgCheck> = {
-  ls: any, ll: any, cat: any, head: any, tail: notFollow, less: () => false,
-  grep: any, egrep: any, fgrep: any, zgrep: any, zcat: any, rg: any,
-  wc: any, cut: any, column: any, nl: any, tr: (a) => a.length <= 2, uniq: (a) => a.filter((x) => !x.startsWith('-')).length <= 1,
-  sort: noneOf('-o', '--output'), stat: any, file: any, readlink: any, realpath: any, basename: any, dirname: any,
-  pwd: any, whoami: any, id: any, groups: any, hostname: flagsOnly, uname: any, uptime: any,
-  date: (a) => a.every((x) => x.startsWith('+') || (x.startsWith('-') && x !== '-s' && !x.startsWith('--set'))),
-  w: any, who: any, last: any, lastlog: any, free: any, df: any, du: any,
-  lsblk: any, lscpu: any, lsmem: any, lspci: any, lsusb: any, lsof: any, lsattr: any, getfacl: any, findmnt: any,
-  mount: (a) => a.length === 0, nproc: any, vmstat: any, iostat: any, mpstat: any, sar: any,
-  ps: any, pgrep: any, pidof: any, top: has('-b'),
-  ss: any, netstat: any, ip: ipCheck, ifconfig: (a) => a.length <= 1, route: flagsOnly, arp: (a) => a.every((x) => ['-a', '-n', '-e', '-an', '-en'].includes(x)),
-  ping: (a) => a.some((x) => /^-c\d*$/.test(x)), ping6: (a) => a.some((x) => /^-c\d*$/.test(x)),
-  traceroute: any, traceroute6: any, tracepath: any, mtr: has('-r', '--report', '-rw', '-rwc'),
-  dig: any, nslookup: (a) => a.length > 0, host: any, whois: any, getent: any,
-  curl: curlCheck, wget: has('--spider'), nc: has('-z', '-zv', '-vz', '-zvw1', '-vzw1'),
-  systemctl: (a) => firstIn(...SYSTEMCTL_RO)(a), journalctl: (a) => notFollow(a) && !a.some((x) => /^--(vacuum|rotate|flush|sync|relinquish|smart-relinquish|setup-keys|update-catalog)/.test(x)),
-  service: (a) => a[1] === 'status' || a[0] === '--status-all',
-  timedatectl: (a) => a.length === 0 || firstIn('status', 'show', 'timesync-status', 'show-timesync')(a),
-  hostnamectl: (a) => a.length === 0 || firstIn('status')(a),
-  localectl: (a) => a.length === 0 || firstIn('status')(a),
-  resolvectl: (a) => a.length === 0 || firstIn('status', 'query', 'dns', 'domain', 'statistics')(a),
-  chronyc: firstIn('tracking', 'sources', 'sourcestats', 'activity'), ntpq: has('-p', '-pn', '-np'),
-  getenforce: any, sestatus: any, ufw: firstIn('status'), iptables: iptablesCheck, ip6tables: iptablesCheck,
-  'iptables-save': (a) => a.length === 0, nft: firstIn('list'),
-  sysctl: (a) => a.every((x) => !x.includes('=') && !['-w', '-p', '--write', '--load', '--system'].includes(x)),
-  docker: (a) => {
-    const sub = a.find((x) => !x.startsWith('-'))
-    if (!sub || !DOCKER_RO.includes(sub)) return false
-    const rest = a.slice(a.indexOf(sub) + 1)
-    if (sub === 'logs') return notFollow(rest)
-    if (sub === 'stats') return rest.includes('--no-stream')
-    if (sub === 'network' || sub === 'volume') return firstIn('ls', 'inspect')(rest)
-    if (sub === 'compose') return firstIn('ps', 'ls', 'config', 'images')(rest)
-    return true
-  },
-  kubectl: (a) => {
-    const sub = a.find((x) => !x.startsWith('-'))
-    if (!sub || !['get', 'describe', 'logs', 'top', 'version', 'cluster-info', 'explain', 'api-resources'].includes(sub)) return false
-    return sub !== 'logs' || notFollow(a)
-  },
-  dpkg: (a) => a.length > 0 && a.every((x) => !x.startsWith('-') || ['-l', '-L', '-s', '-S', '-p', '--list', '--listfiles', '--status', '--search', '--print-architecture', '--get-selections'].includes(x)),
-  'dpkg-query': any, rpm: (a) => a.some((x) => /^-q/.test(x) || x === '--query') && !a.some((x) => /^-[a-zA-Z]*[eiUF]/.test(x) && !/^-q/.test(x)),
-  apt: firstIn('list', 'show', 'policy', 'search'), 'apt-cache': any, yum: firstIn('list', 'info', 'repolist', 'history'), dnf: firstIn('list', 'info', 'repolist', 'history'),
-  which: any, whereis: any, printenv: any, sshd: has('-T', '-t'), nginx: (a) => a.every((x) => ['-t', '-T', '-v', '-V', '-q'].includes(x)) && a.length > 0,
-  apachectl: firstIn('-t', 'configtest', '-S', '-M', '-v'), apache2ctl: firstIn('-t', 'configtest', '-S', '-M', '-v'),
-  find: noneOf('-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprintf', '-fls', '-fprint0'),
-  echo: any, true: any, test: any,
-  openssl: (a) => a[0] === 'version' || (a[0] === 'x509' && !a.includes('-out')),
-}
-
-/** Splits on whitespace, honouring '...' and "..." quotes; null when quotes are unbalanced. */
-function words(segment: string): string[] | null {
-  const out: string[] = []
+/** Splits on whitespace honouring '...' and "..."; null when quotes are unbalanced. */
+function tokens(segment: string): Token[] | null {
+  const out: Token[] = []
   let cur = ''
-  let quote: string | null = null
+  let expands = false
   let started = false
+  let quote: '"' | "'" | null = null
   for (const ch of segment) {
     if (quote) {
       if (ch === quote) quote = null
-      else cur += ch
+      else {
+        if (quote === '"' && ch === '$') expands = true
+        cur += ch
+      }
     } else if (ch === '"' || ch === "'") {
       quote = ch
       started = true
     } else if (/\s/.test(ch)) {
-      if (started || cur) out.push(cur)
+      if (started) out.push({ v: cur, expands })
       cur = ''
+      expands = false
       started = false
     } else {
+      if ('*?[]{}$~'.includes(ch)) expands = true
       cur += ch
       started = true
     }
   }
   if (quote) return null
-  if (started || cur) out.push(cur)
+  if (started) out.push({ v: cur, expands })
   return out
 }
 
+type Check = (a: string[]) => boolean
+
+/** Reads only, whatever the flags: arguments may use globs and variables. */
+const PURE = new Set([
+  'ls', 'cat', 'head', 'tail', 'wc', 'stat', 'readlink', 'realpath', 'basename', 'dirname', 'du', 'df', 'pwd',
+  'whoami', 'id', 'groups', 'uname', 'uptime', 'w', 'who', 'free', 'nproc', 'lscpu', 'lsmem', 'lspci', 'lsusb',
+  'lsblk', 'lsof', 'findmnt', 'getfacl', 'lsattr', 'ps', 'pgrep', 'pidof', 'cut', 'column', 'nl', 'tr', 'printenv',
+  'which', 'whereis', 'grep', 'egrep', 'fgrep', 'zcat', 'echo', 'true', 'last', 'lastlog', 'vmstat',
+  'iostat', 'mpstat', 'getenforce', 'sestatus', 'netstat',
+])
+
+const onlyFrom =
+  (...ok: string[]): Check =>
+  (a) =>
+    a.every((x) => ok.includes(x))
+const positionals = (a: string[]) => a.filter((x) => !x.startsWith('-'))
+/** First word that is not a flag or the value of one of `valueFlags`. */
+function firstWord(a: string[], valueFlags: string[] = []): string | undefined {
+  for (let i = 0; i < a.length; i++) {
+    if (valueFlags.includes(a[i])) i++
+    else if (!a[i].startsWith('-')) return a[i]
+  }
+  return undefined
+}
+const flagsFrom = (a: string[], ok: string[]) => a.filter((x) => x.startsWith('-')).every((x) => ok.includes(x))
+
+const SYSTEMCTL_RO = ['status', 'is-active', 'is-enabled', 'is-failed', 'is-system-running', 'list-units', 'list-unit-files', 'list-timers', 'list-sockets', 'list-dependencies', 'show', 'cat', 'get-default']
+const SYSTEMCTL_VALUE_FLAGS = ['-t', '--type', '--state', '-p', '--property', '-n', '--lines', '-o', '--output']
+const IP_OBJECTS = ['a', 'addr', 'address', 'l', 'link', 'r', 'route', 'n', 'neigh', 'neighbour', 'rule', 'maddr', 'netns', 'tunnel']
+const IP_FLAGS = ['-4', '-6', '-s', '-d', '-br', '-brief', '-c', '-color', '-j', '-json', '-p', '-pretty', '-o', '-oneline', '-r', '-resolve', '-details', '-stats', '-statistics', '-h', '-human']
+const PKG_FLAGS = ['-q', '-a', '-n', '-i', '-C', '--installed', '--upgradable', '--all-versions', '--names-only', '--full', '--cacheonly', '--available', '--all', '--upgrades']
+const RPM_FLAGS = ['-q', '-qa', '-qi', '-ql', '-qf', '-qc', '-qd', '-qR', '-qip', '-qlp', '--query', '--all', '-a', '-i', '-l', '-f', '-c', '-d', '-R', '--info', '--list', '--file', '--configfiles', '--requires']
+
+const CHECKED: Record<string, Check> = {
+  sort: (a) => !a.some((x) => /^-[a-zA-Z]*o/.test(x) || x.startsWith('--output') || x.startsWith('--compress-program')),
+  uniq: (a) => positionals(a).length <= 1,
+  file: (a) => !a.some((x) => /^-[a-zA-Z]*C/.test(x) || x.startsWith('--compile')),
+  hostname: onlyFrom('-f', '-s', '-i', '-I', '-d', '-a', '-A', '--fqdn', '--long', '--short', '--domain', '--ip-address', '--all-ip-addresses', '--all-fqdns'),
+  date: (a) =>
+    a.every((x) => x.startsWith('+') || ['-u', '-R', '--utc', '--universal', '--rfc-2822', '--rfc-email'].includes(x) || /^-I[a-z]*$/.test(x) || /^--iso-8601(=[a-z]+)?$/.test(x) || /^--rfc-3339=[a-z]+$/.test(x)),
+  top: (a) => a.includes('-b') && a.every((x) => /^(-[bcHi]+|-[nd]|-[nd][\d.]+|[\d.]+)$/.test(x)),
+  ss: (a) => !a.some((x) => /^-[a-zA-Z]*[KD]/.test(x) || x.startsWith('--kill') || x.startsWith('--diag')),
+  ip: (a) => {
+    let i = 0
+    while (i < a.length && a[i].startsWith('-')) {
+      if (!IP_FLAGS.includes(a[i])) return false
+      i++
+    }
+    const obj = a[i]
+    const verb = a[i + 1]
+    if (!obj || !IP_OBJECTS.includes(obj)) return false
+    if (a.slice(i + 1).some((x) => x.startsWith('-') && !IP_FLAGS.includes(x))) return false
+    const verbs = obj === 'r' || obj === 'route' ? ['show', 'list', 'ls', 'get'] : ['show', 'list', 'ls', 'sh', 's']
+    return verb === undefined || verbs.includes(verb)
+  },
+  ifconfig: (a) => a.length === 0 || (a.length === 1 && (a[0] === '-a' || (/^[a-z][\w.:-]*$/.test(a[0]) && !['up', 'down'].includes(a[0])))),
+  route: onlyFrom('-n', '-e', '-ee', '-v', '-4', '-6'),
+  arp: onlyFrom('-a', '-n', '-e', '-an', '-en'),
+  systemctl: (a) => {
+    const w = firstWord(a, SYSTEMCTL_VALUE_FLAGS)
+    return !!w && SYSTEMCTL_RO.includes(w) && !a.some((x) => ['-H', '--host', '-M', '--machine', '--root', '--image'].includes(x) || x.startsWith('--host=') || x.startsWith('--root='))
+  },
+  journalctl: (a) =>
+    !a.some((x) => /^-[a-zA-Z]*f/.test(x) || /^--(follow|vacuum|rotate|flush|sync|relinquish|smart-relinquish|setup-keys|update-catalog|cursor-file|new-id128|list-catalog)/.test(x)),
+  service: (a) => (a.length === 2 && a[1] === 'status' && /^[\w@.-]+$/.test(a[0])) || (a.length === 1 && a[0] === '--status-all'),
+  timedatectl: (a) => a.length === 0 || (a.length === 1 && ['status', 'show', 'timesync-status', 'show-timesync'].includes(a[0])),
+  hostnamectl: (a) => a.length === 0 || (a.length === 1 && a[0] === 'status'),
+  localectl: (a) => a.length === 0 || (a.length === 1 && a[0] === 'status'),
+  resolvectl: (a) => a.length === 0 || (['status', 'statistics'].includes(a[0]) && a.length <= 2),
+  chronyc: (a) => a.length === 1 && ['tracking', 'sources', 'sourcestats', 'activity'].includes(a[0]),
+  ntpq: onlyFrom('-p', '-n', '-pn', '-np'),
+  ufw: (a) => a[0] === 'status' && a.length <= 2 && (a.length === 1 || ['verbose', 'numbered'].includes(a[1])),
+  iptables: (a) => iptablesRo(a),
+  ip6tables: (a) => iptablesRo(a),
+  'iptables-save': onlyFrom('-c'),
+  nft: (a) => a[0] === 'list' && !a.some((x) => x.startsWith('-')),
+  sysctl: (a) => a.every((x) => /^-[anNebqA]+$/.test(x) || /^[a-z0-9_.\/-]+$/.test(x)),
+  docker: (a) => {
+    const [sub, ...rest] = a
+    switch (sub) {
+      case 'ps':
+      case 'images':
+      case 'inspect':
+      case 'info':
+      case 'version':
+      case 'top':
+      case 'port':
+        return true
+      case 'logs':
+        return !rest.some((x) => /^-[a-zA-Z]*f/.test(x) || x === '--follow')
+      case 'stats':
+        return rest.includes('--no-stream')
+      case 'network':
+      case 'volume':
+        return ['ls', 'inspect'].includes(rest[0])
+      case 'compose':
+        return ['ps', 'ls', 'images'].includes(rest[0])
+      default:
+        return false
+    }
+  },
+  kubectl: (a) => {
+    if (!['get', 'describe', 'logs', 'top', 'version', 'explain', 'api-resources', 'api-versions'].includes(a[0])) return false
+    return a[0] !== 'logs' || !a.some((x) => /^-[a-zA-Z]*f/.test(x) || x === '--follow')
+  },
+  dpkg: (a) => ['-l', '-L', '-s', '-S', '-p', '--list', '--listfiles', '--status', '--search', '--print-architecture', '--get-selections'].includes(a[0]) && !a.slice(1).some((x) => x.startsWith('-')),
+  'dpkg-query': (a) => ['-l', '-W', '-L', '-s', '-S', '--list', '--show', '--listfiles', '--status', '--search'].includes(a[0]) && !a.slice(1).some((x) => x.startsWith('-')),
+  rpm: (a) => a.some((x) => x.startsWith('-q') || x === '--query') && flagsFrom(a, RPM_FLAGS),
+  apt: (a) => ['list', 'show', 'policy', 'search'].includes(a[0]) && flagsFrom(a, PKG_FLAGS),
+  'apt-cache': (a) => ['show', 'policy', 'search', 'depends', 'rdepends', 'showpkg', 'madison', 'pkgnames', 'stats'].includes(a[0]) && flagsFrom(a, PKG_FLAGS),
+  yum: (a) => ['list', 'info', 'repolist'].includes(a[0]) && flagsFrom(a, PKG_FLAGS),
+  dnf: (a) => ['list', 'info', 'repolist'].includes(a[0]) && flagsFrom(a, PKG_FLAGS),
+  sshd: (a) => {
+    if (!a.includes('-T') && !a.includes('-t')) return false
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] === '-C' || a[i] === '-f') i++
+      else if (a[i] !== '-T' && a[i] !== '-t') return false
+    }
+    return true
+  },
+  nginx: (a) => a.length > 0 && a.every((x) => ['-t', '-T', '-v', '-V', '-q'].includes(x)),
+  apachectl: (a) => a.length === 1 && ['-t', 'configtest', '-S', '-M', '-v', '-V'].includes(a[0]),
+  apache2ctl: (a) => a.length === 1 && ['-t', 'configtest', '-S', '-M', '-v', '-V'].includes(a[0]),
+  find: (a) => !a.some((x) => ['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprintf', '-fprint0', '-fls'].includes(x)),
+  getent: (a) => ['passwd', 'group', 'services', 'protocols'].includes(a[0]),
+  openssl: (a) => a.length === 1 && a[0] === 'version',
+  mount: (a) => a.length === 0,
+}
+
+function iptablesRo(a: string[]): boolean {
+  return (
+    a.some((x) => /^-[nvx]*[LS][nvx]*$/.test(x) || x === '--list') &&
+    a.every((x) => /^-[nvxLS]+$/.test(x) || ['--list', '--line-numbers', '-t', 'filter', 'nat', 'mangle', 'raw', 'security'].includes(x) || /^[A-Z][A-Z0-9_-]*$/.test(x))
+  )
+}
+
 /**
- * Commands that only read (state, logs, config, network checks) run without
- * asking. Conservative: anything not clearly read-only needs the user's OK.
- * Pipes between read-only commands are fine; `;`, `&&`, `||`, background
- * jobs, substitutions, here-docs and redirections are not (except
- * `2>/dev/null` and `2>&1`).
+ * Whether a command may run without asking. Conservative: anything not
+ * clearly read-only needs the user's OK. Pipes between read-only commands
+ * are fine; `;`, `&&`, `||`, `&`, substitutions, here-docs, backslashes and
+ * redirections are not (except `2>/dev/null` and `2>&1`). Commands are
+ * looked up by plain name only, never by path (`/tmp/x/ls` is not `ls`).
  */
 export function isReadOnly(cmd: string): boolean {
   let c = cmd.trim()
-  if (!c || c.includes('\n')) return false
-  c = c.replace(/\s2>&1(?=\s|$|\|)/g, ' ').replace(/\s2>\s*\/dev\/null(?=\s|$|\|)/g, ' ')
-  // `$var` is fine (it can only expand to arguments); `$(...)` and backticks run code.
-  if (/[;&`<>]|\$\(|\|\|/.test(c)) return false
+  if (!c || c.length > 2000) return false
+  c = c.replace(/ 2>&1(?= |\||$)/g, ' ').replace(/ 2>\/dev\/null(?= |\||$)/g, ' ')
+  // eslint-disable-next-line no-control-regex
+  if (/[;&`<>\\\x00-\x1f\x7f]|\$\(|\|\|/.test(c)) return false
   return c.split('|').every((segment) => {
-    let w = words(segment)
-    if (!w || !w.length) return false
-    if (w[0] === 'sudo') {
-      w = w.slice(1).filter((x) => x !== '-n')
-      if (!w.length || w[0].startsWith('-')) return false
+    let t = tokens(segment)
+    if (!t?.length) return false
+    if (t[0].v === 'sudo') {
+      t = t.slice(1)
+      if (t[0]?.v === '-n') t = t.slice(1)
     }
-    // `FOO=bar cmd` can change how cmd behaves
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) return false
-    const name = w[0].split('/').pop() ?? ''
-    const check = READ_ONLY[name]
-    return !!check && check(w.slice(1))
+    const name = t[0]
+    if (!name || name.expands || !/^[a-z][a-z0-9._+-]*$/.test(name.v)) return false
+    const args = t.slice(1)
+    if (PURE.has(name.v)) return true
+    const check = CHECKED[name.v]
+    // expanded words could turn into flags these checks never saw
+    return !!check && !args.some((x) => x.expands) && check(args.map((x) => x.v))
   })
 }

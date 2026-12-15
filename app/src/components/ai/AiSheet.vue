@@ -19,6 +19,7 @@ defineProps<{
   canInsert?: boolean
   history?: AiMsg[]
   runner?: AiCommandRunner
+  session?: { busy: boolean }
 }>()
 const emit = defineEmits<{ insert: [command: string] }>()
 
@@ -52,6 +53,7 @@ const { compact } = useWindowClass()
         :can-insert="canInsert"
         :history="history"
         :runner="runner"
+        :session="session"
         @insert="(cmd) => emit('insert', cmd)"
       />
     </SheetContent>
