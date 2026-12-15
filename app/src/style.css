@@ -323,10 +323,19 @@
     overflow-x: auto;
     border-collapse: collapse;
     font-size: 0.8125rem;
+    /* cells keep whole words; a wide table scrolls instead of breaking letters apart */
+    overflow-wrap: normal;
   }
   & th,
   & td {
     border: 1px solid var(--color-outline-variant);
     padding: 0.25rem 0.5rem;
+    min-width: 3rem;
+  }
+  & th {
+    white-space: nowrap;
+  }
+  & td code {
+    white-space: nowrap;
   }
 }

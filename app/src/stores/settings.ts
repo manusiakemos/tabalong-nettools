@@ -27,6 +27,8 @@ export interface Settings {
   aiActive: string
   /** provider ids the user agreed to send data to */
   aiConsent: string[]
+  /** SSH assistant: type commands into the terminal (default) or run them on a separate channel */
+  aiSshMode: 'terminal' | 'exec'
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -45,6 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
   aiProviders: [],
   aiActive: '',
   aiConsent: [],
+  aiSshMode: 'terminal',
 }
 
 const LS_KEY = 'nettools.settings.dev'
@@ -100,6 +103,7 @@ function parse(raw: Record<string, string>): Partial<Settings> {
   out.aiProviders = jsonArray(raw.aiProviders)?.filter(isAiProvider)
   out.aiConsent = jsonArray(raw.aiConsent)?.filter((x): x is string => typeof x === 'string')
   if (raw.aiActive) out.aiActive = raw.aiActive
+  if (raw.aiSshMode === 'exec' || raw.aiSshMode === 'terminal') out.aiSshMode = raw.aiSshMode
   for (const k of Object.keys(out) as (keyof Settings)[]) if (out[k] === undefined) delete out[k]
   return out
 }

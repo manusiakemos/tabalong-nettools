@@ -8,15 +8,17 @@ import { Chip } from '@/components/ui/chip'
 import EmptyState from '@/components/EmptyState.vue'
 import AiMessage from './AiMessage.vue'
 import AiToolCard from './AiToolCard.vue'
+import { usesHistoryExpansion } from '@/lib/termAgent'
 import {
   RUN_COMMAND,
-  RUN_COMMAND_TOOL,
   head,
   isCutShort,
   isReadOnly,
   isRisky,
+  runCommandTool,
   systemPrompt,
   tail,
+  terminalSafe,
   toolResultText,
   withContext,
   type AiCommandRunner,
@@ -125,14 +127,14 @@ async function send(text?: string) {
       messages.push(msg)
       scrollDown()
       current = await ai.ask(
-        systemPrompt(props.mode, { host: props.host }),
+        systemPrompt(props.mode, { host: props.host, runner: props.runner?.kind }),
         history(),
         (delta) => {
           msg.content += delta
           scrollDown()
         },
         () => aborted,
-        props.runner ? { specs: [RUN_COMMAND_TOOL], onCall: (call) => msg.tools!.push(newRun(call)) } : undefined,
+        props.runner ? { specs: [runCommandTool(props.runner.kind)], onCall: (call) => msg.tools!.push(newRun(call)) } : undefined,
       )
       if (!current) {
         messages.pop()
@@ -171,7 +173,7 @@ async function send(text?: string) {
   } catch (e) {
     if (answer) {
       answer.error = errorMessage(e)
-      for (const r of answer.tools ?? []) if (r.status === 'queued') r.status = 'cancelled'
+      for (const r of answer.tools ?? []) if (r.status === 'queued' || r.status === 'waiting') r.status = 'cancelled'
     }
   } finally {
     current = null
@@ -207,7 +209,8 @@ function newRun(call: AiToolCall): AiToolRun {
 
 /** Runs one tool call: read-only commands right away, others after the user approves. */
 async function execute(run: AiToolRun) {
-  if (aborted) {
+  const runner = props.runner
+  if (aborted || !runner) {
     run.status = 'cancelled'
     return
   }
@@ -216,6 +219,50 @@ async function execute(run: AiToolRun) {
     run.error = run.call.name !== RUN_COMMAND ? `unknown tool ${run.call.name}` : 'the command argument is missing'
     return
   }
+  if (runner.kind === 'terminal') {
+    // typed as keystrokes: control characters would act as keys (Enter, Ctrl-C)
+    const safe = terminalSafe(run.command)
+    if (safe !== run.command.trim() || safe.includes('\n')) {
+      run.status = 'error'
+      run.error = 'send exactly one command line without control characters; join steps with && or ;'
+      return
+    }
+    // interactive bash/zsh would rewrite it before running: what runs could differ from what was checked
+    if (usesHistoryExpansion(safe)) {
+      run.status = 'error'
+      run.error =
+        'not typed: in the terminal, ! and a leading ^ trigger shell history expansion. ' +
+        "Rewrite without them: find -not, grep -v, test -e x || ..., awk 'seen[$0]++==0'."
+      return
+    }
+  }
+  const onState = (s: 'waiting' | 'running' | 'input') => {
+    if (run.status === 'queued' || run.status === 'waiting' || run.status === 'running' || run.status === 'input') {
+      run.status = s
+      scrollDown()
+    }
+  }
+  if (runner.prepare) {
+    // the terminal must be at its prompt before anything is decided or typed
+    const prepId = crypto.randomUUID()
+    runningExec = prepId
+    try {
+      await runner.prepare(prepId, onState)
+    } catch (e) {
+      run.status = 'error'
+      run.error = errorMessage(e)
+      return
+    } finally {
+      runningExec = null
+    }
+    if (aborted) {
+      run.status = 'cancelled'
+      return
+    }
+  }
+  // read-only commands run on their own only where the runner allows it (bash/zsh with the hook)
+  if (run.auto && runner.autoAllowed && !runner.autoAllowed()) run.auto = false
+  run.warning = runner.warning?.() ?? undefined
   if (!run.auto) {
     run.status = 'pending'
     scrollDown()
@@ -230,8 +277,8 @@ async function execute(run: AiToolRun) {
   const execId = crypto.randomUUID()
   runningExec = execId
   try {
-    run.output = await props.runner!.run(run.command, execId)
-    run.status = run.output.cancelled ? 'cancelled' : 'done'
+    run.output = await runner.run(run.command, execId, { auto: run.auto, onState })
+    run.status = run.output.cancelled && !run.output.left ? 'cancelled' : 'done'
   } catch (e) {
     run.status = 'error'
     run.error = errorMessage(e)

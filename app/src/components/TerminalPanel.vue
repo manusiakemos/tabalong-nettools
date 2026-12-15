@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { copyText, pasteText } from '@/lib/files'
 import { errorMessage } from '@/lib/format'
 import { useUiStore } from '@/stores/ui'
+import type { TermSnapshot } from '@/lib/termAgent'
 
 /**
  * Shared interactive terminal for Telnet and SSH: xterm + fit addon, the
@@ -189,6 +190,19 @@ defineExpose({
   reset: () => term.value?.reset(),
   /** the remote shell asked for bracketed paste (pasted lines wait for Enter) */
   bracketedPaste: (): boolean => term.value?.modes.bracketedPasteMode ?? false,
+  /** the cursor line and whether a full-screen program is open (AI terminal mode) */
+  snapshot: (): TermSnapshot | null => {
+    const tm = term.value
+    if (!tm) return null
+    const b = tm.buffer.active
+    const line = b.getLine(b.baseY + b.cursorY)
+    return {
+      alternate: b.type === 'alternate',
+      beforeCursor: line?.translateToString(false, 0, b.cursorX) ?? '',
+      afterCursor: line?.translateToString(true, b.cursorX) ?? '',
+      bracketedPaste: tm.modes.bracketedPasteMode,
+    }
+  },
   /** selected text, if any */
   selection: (): string => term.value?.getSelection() ?? '',
   /**

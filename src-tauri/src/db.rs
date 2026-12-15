@@ -29,6 +29,7 @@ pub const SETTING_KEYS: &[&str] = &[
     "aiProviders",
     "aiActive",
     "aiConsent",
+    "aiSshMode",
 ];
 
 const SCHEMA: &str = r#"

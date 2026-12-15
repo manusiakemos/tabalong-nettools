@@ -36,6 +36,7 @@ const { compact } = useWindowClass()
           <SheetTitle class="text-base">{{ title }}</SheetTitle>
           <SheetDescription v-if="description" class="truncate text-xs">{{ description }}</SheetDescription>
         </div>
+        <slot name="actions" />
         <SheetClose
           class="state-layer tap -mt-2 -mr-2 inline-flex shrink-0 items-center justify-center rounded-full text-on-surface-variant medium:min-h-9 medium:min-w-9"
           :aria-label="t('common.close')"
