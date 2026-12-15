@@ -4,6 +4,8 @@
  */
 import MarkdownIt from 'markdown-it'
 import { i18n } from '@/i18n'
+import { stripAnsi } from './format'
+import type { AiToolCall, AiToolSpec, ExecOutput } from './ipc'
 
 export type AiMode = 'ssh' | 'result' | 'general'
 
@@ -22,9 +24,22 @@ export interface AiContextSource {
   once?: boolean
 }
 
+/** A command the model asked to run, and what happened to it. */
+export interface AiToolRun {
+  call: AiToolCall
+  command: string
+  reason: string
+  /** read-only: ran without asking */
+  auto: boolean
+  /** queued: the answer is still streaming; pending: waiting for the user's approval */
+  status: 'queued' | 'pending' | 'running' | 'done' | 'denied' | 'cancelled' | 'error'
+  output?: ExecOutput
+  error?: string
+}
+
 /** One chat turn as kept in memory. */
 export interface AiMsg {
-  role: 'user' | 'assistant'
+  role: 'user' | 'assistant' | 'tool'
   /** what the model receives (question plus attached context) */
   content: string
   /** what the user sees */
@@ -34,6 +49,58 @@ export interface AiMsg {
   error?: string
   /** shown under an answer that stopped early or came back empty */
   notice?: string
+  /** assistant: commands it asked to run */
+  tools?: AiToolRun[]
+  /** tool: the call this result answers */
+  toolCallId?: string
+  toolName?: string
+}
+
+/** Runs commands for the model (SSH exec on the open session). */
+export interface AiCommandRunner {
+  run: (command: string, execId: string) => Promise<ExecOutput>
+  cancel: (execId: string) => void
+}
+
+export const RUN_COMMAND = 'run_command'
+
+export const RUN_COMMAND_TOOL: AiToolSpec = {
+  name: RUN_COMMAND,
+  description:
+    'Run a shell command on the connected server over SSH and get its exit code, stdout and stderr. ' +
+    'Runs without a TTY in a fresh non-interactive shell, with a 30 second timeout. ' +
+    "Read-only commands run immediately; anything else waits for the user's approval.",
+  parameters: {
+    type: 'object',
+    properties: {
+      command: { type: 'string', description: 'The shell command to run.' },
+      reason: { type: 'string', description: 'One short sentence: why this command is needed.' },
+    },
+    required: ['command'],
+  },
+}
+
+/** Upper bound for each output stream sent back to the model (characters, the end is kept). */
+export const TOOL_OUTPUT_MAX = 6000
+
+/** What the model receives for a command it asked to run. */
+export function toolResultText(run: AiToolRun): string {
+  if (run.status === 'denied') return 'The user declined to run this command. Ask or suggest an alternative.'
+  if (run.status === 'cancelled') return 'Cancelled by the user before it finished.'
+  if (run.status === 'error' || !run.output) return `Could not run the command: ${run.error ?? 'unknown error'}`
+  const o = run.output
+  const lines: string[] = []
+  if (o.timedOut)
+    lines.push('status: stopped waiting after 30 s; the command may still be running on the server. Use a bounded variant (e.g. -c, -n, --no-pager)')
+  else if (o.cancelled) lines.push('status: cancelled by the user; the command may still be running on the server')
+  else if (o.exitCode !== null) lines.push(`exit_code: ${o.exitCode}`)
+  else if (o.signal) lines.push(`signal: ${o.signal}`)
+  const out = tail(stripAnsi(o.stdout), TOOL_OUTPUT_MAX)
+  const err = tail(stripAnsi(o.stderr), TOOL_OUTPUT_MAX)
+  if (out.text.trim()) lines.push(`stdout${out.cut || o.truncated ? ' (end only)' : ''}:\n${out.text}`)
+  if (err.text.trim()) lines.push(`stderr${err.cut ? ' (end only)' : ''}:\n${err.text}`)
+  if (!out.text.trim() && !err.text.trim()) lines.push('(no output)')
+  return lines.join('\n')
 }
 
 /** Upper bounds for context attached to a question (characters). */
@@ -54,16 +121,27 @@ export function systemPrompt(mode: AiMode, extra?: { host?: string }): string {
   const parts = [BASE, `Always answer in ${language()}.`]
   if (mode === 'ssh') {
     parts.push(
-      `The user is in an interactive SSH session${extra?.host ? ` on ${extra.host}` : ''}. ` +
-        'Commands you suggest are typed into that terminal only after the user presses Insert, and never run automatically. ' +
-        'Prefer read-only commands. One command per code block unless steps must run together. ' +
-        'Explain in one sentence what each command does, and warn clearly before anything that changes or deletes data, ' +
-        'restarts services, or can lock the user out (firewall, sshd, network config).',
+      `You are connected to the user's open SSH session${extra?.host ? ` (${extra.host})` : ''} and can run commands there yourself ` +
+        `with the ${RUN_COMMAND} tool. Never say you cannot connect or run commands, and do not ask the user to run what you can run. ` +
+        'Each call runs in a separate non-interactive channel without a TTY (not the user\'s terminal), in a fresh shell ' +
+        '(cd and variables do not carry over), with a 30 second timeout. Avoid interactive programs, pagers and follow modes: ' +
+        'use --no-pager, ping -c 4, top -b -n 1, journalctl -n 100 --no-pager, ss -tulpn. ' +
+        'Read-only commands run immediately; anything else waits for the user to approve, so say why before calling a command ' +
+        'that changes the system, and warn clearly about anything that deletes data, restarts services, or can lock the user out ' +
+        '(firewall, sshd, network). Investigate step by step, one command per call, and finish with a short conclusion that cites the evidence. ' +
+        'When you show commands for the user to keep, put them in fenced code blocks.',
     )
   } else if (mode === 'result') {
     parts.push(
       'The user attached the result of a diagnostic run. Explain what it shows in plain words, point out anything abnormal ' +
         '(loss, latency, timeouts, closed or unexpected ports, DNS problems), name the likely causes, and suggest concrete next steps.',
+    )
+  }
+  if (mode === 'general') {
+    parts.push(
+      'You cannot open connections from this screen. If the user wants you to log in to a server or run commands on it, ' +
+        'tell them to open the SSH tool, connect, and open the AI assistant there (the sparkles button): in that panel you ' +
+        'run commands on the server yourself.',
     )
   }
   return parts.join('\n\n')
@@ -206,4 +284,216 @@ const CUT_SHORT = new Set(['length', 'max_tokens', 'MAX_TOKENS', 'content_filter
 
 export function isCutShort(reason: string | null): boolean {
   return !!reason && CUT_SHORT.has(reason)
+}
+
+// ---------- read-only commands (run without asking) ----------
+//
+// Only commands that cannot change the host, run other programs, or send data
+// anywhere run without the user's approval. Anything that opens a network
+// connection (ping, curl, dig, ...) needs approval too: remote output could
+// steer the model into sending what it has seen to another host.
+
+interface Token {
+  v: string
+  /** has an unquoted glob, brace, `$` or `~` (or `$` in double quotes): the shell may expand it */
+  expands: boolean
+}
+
+/** Splits on whitespace honouring '...' and "..."; null when quotes are unbalanced. */
+function tokens(segment: string): Token[] | null {
+  const out: Token[] = []
+  let cur = ''
+  let expands = false
+  let started = false
+  let quote: '"' | "'" | null = null
+  for (const ch of segment) {
+    if (quote) {
+      if (ch === quote) quote = null
+      else {
+        if (quote === '"' && ch === '$') expands = true
+        cur += ch
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+      started = true
+    } else if (/\s/.test(ch)) {
+      if (started) out.push({ v: cur, expands })
+      cur = ''
+      expands = false
+      started = false
+    } else {
+      if ('*?[]{}$~'.includes(ch)) expands = true
+      cur += ch
+      started = true
+    }
+  }
+  if (quote) return null
+  if (started) out.push({ v: cur, expands })
+  return out
+}
+
+type Check = (a: string[]) => boolean
+
+/** Reads only, whatever the flags: arguments may use globs and variables. */
+const PURE = new Set([
+  'ls', 'cat', 'head', 'tail', 'wc', 'stat', 'readlink', 'realpath', 'basename', 'dirname', 'du', 'df', 'pwd',
+  'whoami', 'id', 'groups', 'uname', 'uptime', 'w', 'who', 'free', 'nproc', 'lscpu', 'lsmem', 'lspci', 'lsusb',
+  'lsblk', 'lsof', 'findmnt', 'getfacl', 'lsattr', 'ps', 'pgrep', 'pidof', 'cut', 'column', 'nl', 'tr', 'printenv',
+  'which', 'whereis', 'grep', 'egrep', 'fgrep', 'zcat', 'echo', 'true', 'last', 'lastlog', 'vmstat',
+  'iostat', 'mpstat', 'getenforce', 'sestatus', 'netstat',
+])
+
+const onlyFrom =
+  (...ok: string[]): Check =>
+  (a) =>
+    a.every((x) => ok.includes(x))
+const positionals = (a: string[]) => a.filter((x) => !x.startsWith('-'))
+/** First word that is not a flag or the value of one of `valueFlags`. */
+function firstWord(a: string[], valueFlags: string[] = []): string | undefined {
+  for (let i = 0; i < a.length; i++) {
+    if (valueFlags.includes(a[i])) i++
+    else if (!a[i].startsWith('-')) return a[i]
+  }
+  return undefined
+}
+const flagsFrom = (a: string[], ok: string[]) => a.filter((x) => x.startsWith('-')).every((x) => ok.includes(x))
+
+const SYSTEMCTL_RO = ['status', 'is-active', 'is-enabled', 'is-failed', 'is-system-running', 'list-units', 'list-unit-files', 'list-timers', 'list-sockets', 'list-dependencies', 'show', 'cat', 'get-default']
+const SYSTEMCTL_VALUE_FLAGS = ['-t', '--type', '--state', '-p', '--property', '-n', '--lines', '-o', '--output']
+const IP_OBJECTS = ['a', 'addr', 'address', 'l', 'link', 'r', 'route', 'n', 'neigh', 'neighbour', 'rule', 'maddr', 'netns', 'tunnel']
+const IP_FLAGS = ['-4', '-6', '-s', '-d', '-br', '-brief', '-c', '-color', '-j', '-json', '-p', '-pretty', '-o', '-oneline', '-r', '-resolve', '-details', '-stats', '-statistics', '-h', '-human']
+const PKG_FLAGS = ['-q', '-a', '-n', '-i', '-C', '--installed', '--upgradable', '--all-versions', '--names-only', '--full', '--cacheonly', '--available', '--all', '--upgrades']
+const RPM_FLAGS = ['-q', '-qa', '-qi', '-ql', '-qf', '-qc', '-qd', '-qR', '-qip', '-qlp', '--query', '--all', '-a', '-i', '-l', '-f', '-c', '-d', '-R', '--info', '--list', '--file', '--configfiles', '--requires']
+
+const CHECKED: Record<string, Check> = {
+  sort: (a) => !a.some((x) => /^-[a-zA-Z]*o/.test(x) || x.startsWith('--output') || x.startsWith('--compress-program')),
+  uniq: (a) => positionals(a).length <= 1,
+  file: (a) => !a.some((x) => /^-[a-zA-Z]*C/.test(x) || x.startsWith('--compile')),
+  hostname: onlyFrom('-f', '-s', '-i', '-I', '-d', '-a', '-A', '--fqdn', '--long', '--short', '--domain', '--ip-address', '--all-ip-addresses', '--all-fqdns'),
+  date: (a) =>
+    a.every((x) => x.startsWith('+') || ['-u', '-R', '--utc', '--universal', '--rfc-2822', '--rfc-email'].includes(x) || /^-I[a-z]*$/.test(x) || /^--iso-8601(=[a-z]+)?$/.test(x) || /^--rfc-3339=[a-z]+$/.test(x)),
+  top: (a) => a.includes('-b') && a.every((x) => /^(-[bcHi]+|-[nd]|-[nd][\d.]+|[\d.]+)$/.test(x)),
+  ss: (a) => !a.some((x) => /^-[a-zA-Z]*[KD]/.test(x) || x.startsWith('--kill') || x.startsWith('--diag')),
+  ip: (a) => {
+    let i = 0
+    while (i < a.length && a[i].startsWith('-')) {
+      if (!IP_FLAGS.includes(a[i])) return false
+      i++
+    }
+    const obj = a[i]
+    const verb = a[i + 1]
+    if (!obj || !IP_OBJECTS.includes(obj)) return false
+    if (a.slice(i + 1).some((x) => x.startsWith('-') && !IP_FLAGS.includes(x))) return false
+    const verbs = obj === 'r' || obj === 'route' ? ['show', 'list', 'ls', 'get'] : ['show', 'list', 'ls', 'sh', 's']
+    return verb === undefined || verbs.includes(verb)
+  },
+  ifconfig: (a) => a.length === 0 || (a.length === 1 && (a[0] === '-a' || (/^[a-z][\w.:-]*$/.test(a[0]) && !['up', 'down'].includes(a[0])))),
+  route: onlyFrom('-n', '-e', '-ee', '-v', '-4', '-6'),
+  arp: onlyFrom('-a', '-n', '-e', '-an', '-en'),
+  systemctl: (a) => {
+    const w = firstWord(a, SYSTEMCTL_VALUE_FLAGS)
+    return !!w && SYSTEMCTL_RO.includes(w) && !a.some((x) => ['-H', '--host', '-M', '--machine', '--root', '--image'].includes(x) || x.startsWith('--host=') || x.startsWith('--root='))
+  },
+  journalctl: (a) =>
+    !a.some((x) => /^-[a-zA-Z]*f/.test(x) || /^--(follow|vacuum|rotate|flush|sync|relinquish|smart-relinquish|setup-keys|update-catalog|cursor-file|new-id128|list-catalog)/.test(x)),
+  service: (a) => (a.length === 2 && a[1] === 'status' && /^[\w@.-]+$/.test(a[0])) || (a.length === 1 && a[0] === '--status-all'),
+  timedatectl: (a) => a.length === 0 || (a.length === 1 && ['status', 'show', 'timesync-status', 'show-timesync'].includes(a[0])),
+  hostnamectl: (a) => a.length === 0 || (a.length === 1 && a[0] === 'status'),
+  localectl: (a) => a.length === 0 || (a.length === 1 && a[0] === 'status'),
+  resolvectl: (a) => a.length === 0 || (['status', 'statistics'].includes(a[0]) && a.length <= 2),
+  chronyc: (a) => a.length === 1 && ['tracking', 'sources', 'sourcestats', 'activity'].includes(a[0]),
+  ntpq: onlyFrom('-p', '-n', '-pn', '-np'),
+  ufw: (a) => a[0] === 'status' && a.length <= 2 && (a.length === 1 || ['verbose', 'numbered'].includes(a[1])),
+  iptables: (a) => iptablesRo(a),
+  ip6tables: (a) => iptablesRo(a),
+  'iptables-save': onlyFrom('-c'),
+  nft: (a) => a[0] === 'list' && !a.some((x) => x.startsWith('-')),
+  sysctl: (a) => a.every((x) => /^-[anNebqA]+$/.test(x) || /^[a-z0-9_.\/-]+$/.test(x)),
+  docker: (a) => {
+    const [sub, ...rest] = a
+    switch (sub) {
+      case 'ps':
+      case 'images':
+      case 'inspect':
+      case 'info':
+      case 'version':
+      case 'top':
+      case 'port':
+        return true
+      case 'logs':
+        return !rest.some((x) => /^-[a-zA-Z]*f/.test(x) || x === '--follow')
+      case 'stats':
+        return rest.includes('--no-stream')
+      case 'network':
+      case 'volume':
+        return ['ls', 'inspect'].includes(rest[0])
+      case 'compose':
+        return ['ps', 'ls', 'images'].includes(rest[0])
+      default:
+        return false
+    }
+  },
+  kubectl: (a) => {
+    if (!['get', 'describe', 'logs', 'top', 'version', 'explain', 'api-resources', 'api-versions'].includes(a[0])) return false
+    return a[0] !== 'logs' || !a.some((x) => /^-[a-zA-Z]*f/.test(x) || x === '--follow')
+  },
+  dpkg: (a) => ['-l', '-L', '-s', '-S', '-p', '--list', '--listfiles', '--status', '--search', '--print-architecture', '--get-selections'].includes(a[0]) && !a.slice(1).some((x) => x.startsWith('-')),
+  'dpkg-query': (a) => ['-l', '-W', '-L', '-s', '-S', '--list', '--show', '--listfiles', '--status', '--search'].includes(a[0]) && !a.slice(1).some((x) => x.startsWith('-')),
+  rpm: (a) => a.some((x) => x.startsWith('-q') || x === '--query') && flagsFrom(a, RPM_FLAGS),
+  apt: (a) => ['list', 'show', 'policy', 'search'].includes(a[0]) && flagsFrom(a, PKG_FLAGS),
+  'apt-cache': (a) => ['show', 'policy', 'search', 'depends', 'rdepends', 'showpkg', 'madison', 'pkgnames', 'stats'].includes(a[0]) && flagsFrom(a, PKG_FLAGS),
+  yum: (a) => ['list', 'info', 'repolist'].includes(a[0]) && flagsFrom(a, PKG_FLAGS),
+  dnf: (a) => ['list', 'info', 'repolist'].includes(a[0]) && flagsFrom(a, PKG_FLAGS),
+  sshd: (a) => {
+    if (!a.includes('-T') && !a.includes('-t')) return false
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] === '-C' || a[i] === '-f') i++
+      else if (a[i] !== '-T' && a[i] !== '-t') return false
+    }
+    return true
+  },
+  nginx: (a) => a.length > 0 && a.every((x) => ['-t', '-T', '-v', '-V', '-q'].includes(x)),
+  apachectl: (a) => a.length === 1 && ['-t', 'configtest', '-S', '-M', '-v', '-V'].includes(a[0]),
+  apache2ctl: (a) => a.length === 1 && ['-t', 'configtest', '-S', '-M', '-v', '-V'].includes(a[0]),
+  find: (a) => !a.some((x) => ['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprintf', '-fprint0', '-fls'].includes(x)),
+  getent: (a) => ['passwd', 'group', 'services', 'protocols'].includes(a[0]),
+  openssl: (a) => a.length === 1 && a[0] === 'version',
+  mount: (a) => a.length === 0,
+}
+
+function iptablesRo(a: string[]): boolean {
+  return (
+    a.some((x) => /^-[nvx]*[LS][nvx]*$/.test(x) || x === '--list') &&
+    a.every((x) => /^-[nvxLS]+$/.test(x) || ['--list', '--line-numbers', '-t', 'filter', 'nat', 'mangle', 'raw', 'security'].includes(x) || /^[A-Z][A-Z0-9_-]*$/.test(x))
+  )
+}
+
+/**
+ * Whether a command may run without asking. Conservative: anything not
+ * clearly read-only needs the user's OK. Pipes between read-only commands
+ * are fine; `;`, `&&`, `||`, `&`, substitutions, here-docs, backslashes and
+ * redirections are not (except `2>/dev/null` and `2>&1`). Commands are
+ * looked up by plain name only, never by path (`/tmp/x/ls` is not `ls`).
+ */
+export function isReadOnly(cmd: string): boolean {
+  let c = cmd.trim()
+  if (!c || c.length > 2000) return false
+  c = c.replace(/ 2>&1(?= |\||$)/g, ' ').replace(/ 2>\/dev\/null(?= |\||$)/g, ' ')
+  // eslint-disable-next-line no-control-regex
+  if (/[;&`<>\\\x00-\x1f\x7f]|\$\(|\|\|/.test(c)) return false
+  return c.split('|').every((segment) => {
+    let t = tokens(segment)
+    if (!t?.length) return false
+    if (t[0].v === 'sudo') {
+      t = t.slice(1)
+      if (t[0]?.v === '-n') t = t.slice(1)
+    }
+    const name = t[0]
+    if (!name || name.expands || !/^[a-z][a-z0-9._+-]*$/.test(name.v)) return false
+    const args = t.slice(1)
+    if (PURE.has(name.v)) return true
+    const check = CHECKED[name.v]
+    // expanded words could turn into flags these checks never saw
+    return !!check && !args.some((x) => x.expands) && check(args.map((x) => x.v))
+  })
 }

@@ -617,13 +617,35 @@ export interface AiProvider {
   model: string
 }
 
+/** A tool call from the model; `signature` must be sent back unchanged (Gemini). */
+export interface AiToolCall {
+  id: string
+  name: string
+  arguments: Record<string, unknown>
+  signature?: string
+}
+
+/** A tool the model may call; `parameters` is a JSON Schema object. */
+export interface AiToolSpec {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+
 export interface AiChatMessage {
-  role: 'user' | 'assistant'
+  role: 'user' | 'assistant' | 'tool'
   content: string
+  /** assistant: the tools it called */
+  toolCalls?: AiToolCall[]
+  /** tool: the call this result answers */
+  toolCallId?: string
+  /** tool: the tool name */
+  name?: string
 }
 
 export type AiEvent =
   | { type: 'delta'; text: string }
+  | { type: 'toolCall'; call: AiToolCall }
   | { type: 'done'; stopReason: string | null }
   | { type: 'error'; message: string }
 
@@ -646,10 +668,39 @@ export function aiModels(provider: AiProvider): Promise<string[]> {
   return invoke<string[]>('ai_models', { provider: providerArg(provider) })
 }
 
-export function aiChat(provider: AiProvider, system: string, messages: AiChatMessage[], onEvent: Channel<AiEvent>): Promise<string> {
-  return invoke<string>('ai_chat', { provider: providerArg(provider), system, messages, onEvent })
+export function aiChat(
+  provider: AiProvider,
+  system: string,
+  messages: AiChatMessage[],
+  onEvent: Channel<AiEvent>,
+  tools?: AiToolSpec[],
+): Promise<string> {
+  return invoke<string>('ai_chat', { provider: providerArg(provider), system, messages, tools: tools ?? null, onEvent })
 }
 
 export function aiCancel(requestId: string): Promise<void> {
   return invoke<void>('ai_cancel', { requestId })
+}
+
+// ---------- SSH exec (AI assistant commands) ----------
+
+export interface ExecOutput {
+  stdout: string
+  stderr: string
+  /** null when killed by a signal, timed out, or cancelled */
+  exitCode: number | null
+  signal: string | null
+  timedOut: boolean
+  cancelled: boolean
+  truncated: boolean
+  durationMs: number
+}
+
+/** Runs one command on its own channel of a connected `ssh` task (no PTY). */
+export function sshExec(taskId: string, execId: string, command: string, timeoutMs?: number): Promise<ExecOutput> {
+  return invoke<ExecOutput>('ssh_exec', { taskId, execId, command, timeoutMs: timeoutMs ?? null })
+}
+
+export function sshExecCancel(execId: string): Promise<void> {
+  return invoke<void>('ssh_exec_cancel', { execId })
 }

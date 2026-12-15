@@ -7,9 +7,26 @@ import { Textarea } from '@/components/ui/textarea'
 import { Chip } from '@/components/ui/chip'
 import EmptyState from '@/components/EmptyState.vue'
 import AiMessage from './AiMessage.vue'
-import { head, isCutShort, systemPrompt, tail, withContext, type AiContextSource, type AiMode, type AiMsg } from '@/lib/ai'
+import AiToolCard from './AiToolCard.vue'
+import {
+  RUN_COMMAND,
+  RUN_COMMAND_TOOL,
+  head,
+  isCutShort,
+  isReadOnly,
+  isRisky,
+  systemPrompt,
+  tail,
+  toolResultText,
+  withContext,
+  type AiCommandRunner,
+  type AiContextSource,
+  type AiMode,
+  type AiMsg,
+  type AiToolRun,
+} from '@/lib/ai'
 import { errorMessage } from '@/lib/format'
-import type { AiChatMessage } from '@/lib/ipc'
+import type { AiChatMessage, AiToolCall } from '@/lib/ipc'
 import { useAiStore, type AiStream } from '@/stores/ai'
 
 /**
@@ -27,22 +44,40 @@ const props = defineProps<{
   canInsert?: boolean
   /** parent-owned history (mutated in place) to keep the chat across open/close */
   history?: AiMsg[]
+  /** lets the model run commands (SSH session); read-only ones run without asking */
+  runner?: AiCommandRunner
+  /**
+   * Shared with `history`: a run that is still finishing in a previous chat
+   * instance (side panel swapped for the sheet) keeps this one from sending.
+   */
+  session?: { busy: boolean }
 }>()
 const emit = defineEmits<{ insert: [command: string] }>()
 
 const { t } = useI18n()
 const ai = useAiStore()
 
-const MAX_HISTORY = 40
+/** messages sent per request (the backend starts the window at a user turn) */
+const MAX_HISTORY = 80
+/** model turns per question before the agent stops and reports */
+const MAX_ROUNDS = 15
 
 const messages: AiMsg[] = props.history ?? reactive<AiMsg[]>([])
 const input = ref('')
-const busy = ref(false)
+const session = props.session ?? reactive({ busy: false })
+const busy = computed({
+  get: () => session.busy,
+  set: (v: boolean) => (session.busy = v),
+})
 const on = reactive<Record<string, boolean>>({})
 const scroller = ref<HTMLElement | null>(null)
 let current: AiStream | null = null
 /** Stop was pressed (or the chat closed) before the request id was known */
 let aborted = false
+/** approvals waiting for the user, by tool call id */
+const approvals = new Map<string, (ok: boolean) => void>()
+/** exec id of the command running now */
+let runningExec: string | null = null
 
 watch(
   () => props.contexts,
@@ -79,39 +114,65 @@ async function send(text?: string) {
   input.value = ''
   aborted = false
   messages.push({ role: 'user', content, display: question, attached })
-  const answer = reactive<AiMsg>({ role: 'assistant', content: '', display: '', attached: [] })
-  messages.push(answer)
   busy.value = true
   scrollDown()
 
-  const history: AiChatMessage[] = messages
-    .slice(0, -1)
-    .filter((m) => !m.error && (m.role === 'user' || m.content))
-    .slice(-MAX_HISTORY)
-    .map((m) => ({ role: m.role, content: m.content }))
+  let answer: AiMsg | null = null
   try {
-    current = await ai.ask(
-      systemPrompt(props.mode, { host: props.host }),
-      history,
-      (delta) => {
-        answer.content += delta
+    for (let round = 0; ; round++) {
+      answer = reactive<AiMsg>({ role: 'assistant', content: '', display: '', attached: [], tools: [] })
+      const msg = answer
+      messages.push(msg)
+      scrollDown()
+      current = await ai.ask(
+        systemPrompt(props.mode, { host: props.host }),
+        history(),
+        (delta) => {
+          msg.content += delta
+          scrollDown()
+        },
+        () => aborted,
+        props.runner ? { specs: [RUN_COMMAND_TOOL], onCall: (call) => msg.tools!.push(newRun(call)) } : undefined,
+      )
+      if (!current) {
+        messages.pop()
+        if (round === 0) {
+          // consent declined or stopped before sending: drop the question
+          messages.pop()
+          for (const id of consumed) on[id] = true
+          if (!aborted) input.value = question
+        }
+        return
+      }
+      const reason = await current.done
+      current = null
+      const runs = msg.tools ?? []
+      if (!runs.length || !props.runner) {
+        if (reason === 'cancelled') msg.notice = t('ai.stopped')
+        else if (isCutShort(reason)) msg.notice = t('ai.cutShort', { reason })
+        else if (!msg.content.trim()) msg.notice = t('ai.emptyAnswer')
+        break
+      }
+      // Every call gets a result, even when stopped, so the history stays valid.
+      for (const run of runs) {
+        await execute(run)
+        messages.push({ role: 'tool', content: toolResultText(run), display: '', attached: [], toolCallId: run.call.id, toolName: run.call.name })
         scrollDown()
-      },
-      () => aborted,
-    )
-    if (!current) {
-      // consent declined or stopped before sending: drop the question
-      messages.splice(-2, 2)
-      for (const id of consumed) on[id] = true
-      if (!aborted) input.value = question
-      return
+      }
+      if (aborted) {
+        msg.notice = t('ai.stopped')
+        break
+      }
+      if (round + 1 >= MAX_ROUNDS) {
+        msg.notice = t('ai.maxRounds', { n: MAX_ROUNDS })
+        break
+      }
     }
-    const reason = await current.done
-    if (reason === 'cancelled') answer.notice = t('ai.stopped')
-    else if (isCutShort(reason)) answer.notice = t('ai.cutShort', { reason })
-    else if (!answer.content.trim()) answer.notice = t('ai.emptyAnswer')
   } catch (e) {
-    answer.error = errorMessage(e)
+    if (answer) {
+      answer.error = errorMessage(e)
+      for (const r of answer.tools ?? []) if (r.status === 'queued') r.status = 'cancelled'
+    }
   } finally {
     current = null
     busy.value = false
@@ -119,9 +180,75 @@ async function send(text?: string) {
   }
 }
 
+/**
+ * The conversation as the model sees it (failed answers left out). The
+ * window starts at a user turn, never between a tool call and its result,
+ * and always keeps the latest question.
+ */
+function history(): AiChatMessage[] {
+  const kept = messages.filter((m) => m.role !== 'assistant' || (!m.error && (m.content.trim() || m.tools?.length)))
+  let start = Math.max(0, kept.length - MAX_HISTORY)
+  while (start > 0 && kept[start].role !== 'user') start--
+  return kept
+    .slice(start)
+    .map((m) => {
+      if (m.role === 'tool') return { role: 'tool', content: m.content, toolCallId: m.toolCallId, name: m.toolName }
+      if (m.role === 'assistant' && m.tools?.length) return { role: 'assistant', content: m.content, toolCalls: m.tools.map((r) => r.call) }
+      return { role: m.role, content: m.content }
+    })
+}
+
+function newRun(call: AiToolCall): AiToolRun {
+  const command = typeof call.arguments.command === 'string' ? call.arguments.command.trim() : ''
+  const reason = typeof call.arguments.reason === 'string' ? call.arguments.reason.trim() : ''
+  const auto = call.name === RUN_COMMAND && !!command && isReadOnly(command) && !isRisky(command)
+  return { call, command, reason, auto, status: 'queued' }
+}
+
+/** Runs one tool call: read-only commands right away, others after the user approves. */
+async function execute(run: AiToolRun) {
+  if (aborted) {
+    run.status = 'cancelled'
+    return
+  }
+  if (run.call.name !== RUN_COMMAND || !run.command) {
+    run.status = 'error'
+    run.error = run.call.name !== RUN_COMMAND ? `unknown tool ${run.call.name}` : 'the command argument is missing'
+    return
+  }
+  if (!run.auto) {
+    run.status = 'pending'
+    scrollDown()
+    const ok = await new Promise<boolean>((resolve) => approvals.set(run.call.id, resolve))
+    approvals.delete(run.call.id)
+    if (!ok) {
+      run.status = aborted ? 'cancelled' : 'denied'
+      return
+    }
+  }
+  run.status = 'running'
+  const execId = crypto.randomUUID()
+  runningExec = execId
+  try {
+    run.output = await props.runner!.run(run.command, execId)
+    run.status = run.output.cancelled ? 'cancelled' : 'done'
+  } catch (e) {
+    run.status = 'error'
+    run.error = errorMessage(e)
+  } finally {
+    runningExec = null
+  }
+}
+
+function decide(callId: string, ok: boolean) {
+  approvals.get(callId)?.(ok)
+}
+
 function stop() {
   aborted = true
   current?.cancel()
+  for (const resolve of approvals.values()) resolve(false)
+  if (runningExec) props.runner?.cancel(runningExec)
 }
 
 function clear() {
@@ -172,7 +299,8 @@ defineExpose({ send, clear })
             </button>
           </div>
         </div>
-        <div v-for="(m, i) in messages" :key="i" :class="m.role === 'user' ? 'self-end' : 'self-stretch'" class="max-w-full">
+        <template v-for="(m, i) in messages" :key="i">
+        <div v-if="m.role !== 'tool'" :class="m.role === 'user' ? 'self-end' : 'self-stretch'" class="max-w-full">
           <div v-if="m.role === 'user'" class="flex flex-col items-end gap-1">
             <p class="rounded-lg bg-surface-container-highest px-3 py-2 text-sm whitespace-pre-wrap">{{ m.display }}</p>
             <span v-if="m.attached.length" class="flex items-center gap-1 text-xs text-on-surface-variant">
@@ -187,6 +315,9 @@ defineExpose({ send, clear })
               :can-insert="canInsert"
               @insert="(cmd) => emit('insert', cmd)"
             />
+            <div v-if="m.tools?.length" class="mt-2 flex flex-col gap-2">
+              <AiToolCard v-for="r in m.tools" :key="r.call.id" :run="r" @decide="(ok: boolean) => decide(r.call.id, ok)" />
+            </div>
             <p v-if="m.notice && !m.error" class="mt-1 px-1 text-xs text-on-surface-variant">{{ m.notice }}</p>
             <p v-if="m.error" role="alert" class="mt-2 flex gap-2 rounded-md bg-surface-container px-3 py-2 text-sm">
               <span class="mt-1.5 size-2 shrink-0 rounded-full bg-accent-red" aria-hidden="true" />
@@ -194,6 +325,7 @@ defineExpose({ send, clear })
             </p>
           </template>
         </div>
+        </template>
       </div>
 
       <div v-if="available.length" class="flex flex-wrap items-center gap-2" :aria-label="t('ai.attach')">

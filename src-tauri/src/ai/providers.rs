@@ -1,11 +1,13 @@
 //! Request shapes and stream parsing for the three supported APIs:
-//! OpenAI-compatible Chat Completions, Anthropic Messages and Google Gemini.
-//! Pure functions, so they can be tested without a network.
+//! OpenAI-compatible Chat Completions, Anthropic Messages and Google Gemini,
+//! including tool calls. Pure functions, so they can be tested without a network.
+
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{ChatMessage, Kind, Provider, Role};
+use super::{ChatMessage, Kind, Provider, Role, ToolCall, ToolSpec};
 
 /// Anthropic requires an output limit on every request.
 const ANTHROPIC_MAX_TOKENS: u32 = 4096;
@@ -15,6 +17,8 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 #[derive(Debug, PartialEq)]
 pub enum Piece {
     Text(String),
+    /// a complete tool call
+    Tool(ToolCall),
     /// the model finished; carries the provider's stop reason
     Stop(Option<String>),
     Error(String),
@@ -33,7 +37,7 @@ fn base(p: &Provider) -> &str {
 fn auth_headers(p: &Provider, key: Option<&str>) -> Vec<(&'static str, String)> {
     let key = key.filter(|k| !k.is_empty());
     match p.kind {
-        // Local servers (Ollama, LM Studio) need no key.
+        // Local servers (Ollama, LM Studio, 9Router, OmniRoute) may need no key.
         Kind::Openai => key
             .map(|k| vec![("authorization", format!("Bearer {k}"))])
             .unwrap_or_default(),
@@ -95,52 +99,166 @@ pub fn parse_models(kind: Kind, body: &Value) -> Vec<String> {
     out
 }
 
-/// Starts with a user turn and alternates roles: Anthropic and Gemini reject
-/// anything else. Consecutive turns of one role (a failed answer in between)
-/// are joined.
-pub fn normalize(messages: &[ChatMessage]) -> Vec<ChatMessage> {
-    let mut out: Vec<ChatMessage> = Vec::with_capacity(messages.len());
-    for m in messages.iter().skip_while(|m| m.role != Role::User) {
-        if m.content.trim().is_empty() {
+/// The conversation from its first user turn: a trimmed history must not
+/// start with an assistant turn or a tool result whose call was cut off.
+fn from_first_user(messages: &[ChatMessage]) -> impl Iterator<Item = &ChatMessage> {
+    messages.iter().skip_while(|m| m.role != Role::User)
+}
+
+/// Anthropic and Gemini: `(role, content blocks)` turns that alternate, with
+/// tool results sent as user turns. Neighbouring turns of one role (a failed
+/// answer in between, or several tool results) are merged.
+fn block_turns(kind: Kind, messages: &[ChatMessage]) -> Vec<(&'static str, Vec<Value>)> {
+    let mut out: Vec<(&'static str, Vec<Value>)> = Vec::new();
+    for m in from_first_user(messages) {
+        let text = m.content.trim();
+        let (role, blocks): (&'static str, Vec<Value>) = match (kind, m.role) {
+            (Kind::Anthropic, Role::User) => ("user", text_block(kind, text)),
+            (Kind::Anthropic, Role::Assistant) => {
+                let mut b = text_block(kind, text);
+                b.extend(m.tool_calls.iter().map(|c| {
+                    let input = if c.arguments.is_object() {
+                        c.arguments.clone()
+                    } else {
+                        json!({})
+                    };
+                    json!({ "type": "tool_use", "id": c.id, "name": c.name, "input": input })
+                }));
+                ("assistant", b)
+            }
+            (Kind::Anthropic, Role::Tool) => (
+                "user",
+                vec![json!({
+                    "type": "tool_result",
+                    "tool_use_id": m.tool_call_id.clone().unwrap_or_default(),
+                    "content": if text.is_empty() { "(no output)" } else { text },
+                })],
+            ),
+            (_, Role::User) => ("user", text_block(kind, text)),
+            (_, Role::Assistant) => {
+                let mut b = text_block(kind, text);
+                b.extend(m.tool_calls.iter().map(|c| {
+                    let mut part = json!({ "functionCall": { "name": c.name, "args": c.arguments } });
+                    if !c.id.starts_with(LOCAL_ID) {
+                        part["functionCall"]["id"] = Value::String(c.id.clone());
+                    }
+                    // Gemini 3 rejects a function call sent back without its signature.
+                    if let Some(sig) = &c.signature {
+                        part["thoughtSignature"] = Value::String(sig.clone());
+                    }
+                    part
+                }));
+                ("model", b)
+            }
+            (_, Role::Tool) => {
+                let mut part = json!({
+                    "functionResponse": {
+                        "name": m.name.clone().unwrap_or_default(),
+                        "response": { "output": text },
+                    }
+                });
+                // echo ids Gemini sent itself, never ones made up here
+                if let Some(id) = m.tool_call_id.as_deref().filter(|id| !id.starts_with(LOCAL_ID)) {
+                    part["functionResponse"]["id"] = Value::String(id.to_string());
+                }
+                ("user", vec![part])
+            }
+        };
+        if blocks.is_empty() {
             continue;
         }
         match out.last_mut() {
-            Some(last) if last.role == m.role => {
-                last.content.push_str("\n\n");
-                last.content.push_str(&m.content);
-            }
-            _ => out.push(m.clone()),
+            Some((r, b)) if *r == role => b.extend(blocks),
+            _ => out.push((role, blocks)),
         }
     }
     out
 }
 
-/// Streaming chat request.
-pub fn chat_request(p: &Provider, key: Option<&str>, system: &str, messages: &[ChatMessage]) -> HttpRequest {
-    let messages = &normalize(messages)[..];
+fn text_block(kind: Kind, text: &str) -> Vec<Value> {
+    if text.is_empty() {
+        Vec::new()
+    } else if kind == Kind::Anthropic {
+        vec![json!({ "type": "text", "text": text })]
+    } else {
+        vec![json!({ "text": text })]
+    }
+}
+
+/// Chat Completions messages; tool calls and results keep their own roles.
+fn openai_messages(system: &str, messages: &[ChatMessage]) -> Vec<Value> {
+    let mut msgs = Vec::with_capacity(messages.len() + 1);
+    if !system.is_empty() {
+        msgs.push(json!({ "role": "system", "content": system }));
+    }
+    for m in from_first_user(messages) {
+        match m.role {
+            Role::User => msgs.push(json!({ "role": "user", "content": m.content })),
+            Role::Assistant if m.tool_calls.is_empty() => {
+                if !m.content.trim().is_empty() {
+                    msgs.push(json!({ "role": "assistant", "content": m.content }));
+                }
+            }
+            Role::Assistant => {
+                let calls: Vec<Value> = m
+                    .tool_calls
+                    .iter()
+                    .map(|c| {
+                        json!({
+                            "id": c.id,
+                            "type": "function",
+                            "function": { "name": c.name, "arguments": c.arguments.to_string() },
+                        })
+                    })
+                    .collect();
+                let content = if m.content.trim().is_empty() {
+                    Value::Null
+                } else {
+                    Value::String(m.content.clone())
+                };
+                msgs.push(json!({ "role": "assistant", "content": content, "tool_calls": calls }));
+            }
+            Role::Tool => msgs.push(json!({
+                "role": "tool",
+                "tool_call_id": m.tool_call_id.clone().unwrap_or_default(),
+                "content": m.content,
+            })),
+        }
+    }
+    msgs
+}
+
+/// Streaming chat request, with `tools` the model may call.
+pub fn chat_request(
+    p: &Provider,
+    key: Option<&str>,
+    system: &str,
+    messages: &[ChatMessage],
+    tools: &[ToolSpec],
+) -> HttpRequest {
     let model = p.model.trim();
     let mut headers = auth_headers(p, key);
     headers.push(("accept", "text/event-stream".into()));
     let (url, body) = match p.kind {
         Kind::Openai => {
-            let mut msgs = Vec::with_capacity(messages.len() + 1);
-            if !system.is_empty() {
-                msgs.push(json!({ "role": "system", "content": system }));
-            }
-            msgs.extend(
-                messages
+            let mut body = json!({ "model": model, "messages": openai_messages(system, messages), "stream": true });
+            if !tools.is_empty() {
+                body["tools"] = tools
                     .iter()
-                    .map(|m| json!({ "role": m.role.as_str(), "content": m.content })),
-            );
-            (
-                format!("{}/chat/completions", base(p)),
-                json!({ "model": model, "messages": msgs, "stream": true }),
-            )
+                    .map(|t| {
+                        json!({
+                            "type": "function",
+                            "function": { "name": t.name, "description": t.description, "parameters": t.parameters },
+                        })
+                    })
+                    .collect();
+            }
+            (format!("{}/chat/completions", base(p)), body)
         }
         Kind::Anthropic => {
-            let msgs: Vec<Value> = messages
-                .iter()
-                .map(|m| json!({ "role": m.role.as_str(), "content": m.content }))
+            let msgs: Vec<Value> = block_turns(Kind::Anthropic, messages)
+                .into_iter()
+                .map(|(role, content)| json!({ "role": role, "content": content }))
                 .collect();
             let mut body = json!({
                 "model": model,
@@ -151,19 +269,29 @@ pub fn chat_request(p: &Provider, key: Option<&str>, system: &str, messages: &[C
             if !system.is_empty() {
                 body["system"] = Value::String(system.to_string());
             }
+            if !tools.is_empty() {
+                body["tools"] = tools
+                    .iter()
+                    .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.parameters }))
+                    .collect();
+            }
             (format!("{}/messages", base(p)), body)
         }
         Kind::Gemini => {
-            let contents: Vec<Value> = messages
-                .iter()
-                .map(|m| {
-                    let role = if m.role == Role::Assistant { "model" } else { "user" };
-                    json!({ "role": role, "parts": [{ "text": m.content }] })
-                })
+            let contents: Vec<Value> = block_turns(Kind::Gemini, messages)
+                .into_iter()
+                .map(|(role, parts)| json!({ "role": role, "parts": parts }))
                 .collect();
             let mut body = json!({ "contents": contents });
             if !system.is_empty() {
                 body["systemInstruction"] = json!({ "parts": [{ "text": system }] });
+            }
+            if !tools.is_empty() {
+                let decls: Vec<Value> = tools
+                    .iter()
+                    .map(|t| json!({ "name": t.name, "description": t.description, "parameters": t.parameters }))
+                    .collect();
+                body["tools"] = json!([{ "functionDeclarations": decls }]);
             }
             let model = model.strip_prefix("models/").unwrap_or(model);
             (
@@ -175,40 +303,193 @@ pub fn chat_request(p: &Provider, key: Option<&str>, system: &str, messages: &[C
     HttpRequest { url, headers, body }
 }
 
-/// Turns one SSE event into answer pieces.
-pub fn parse_event(kind: Kind, event: &str, data: &str) -> Vec<Piece> {
-    let data = data.trim();
-    if kind == Kind::Openai && data == "[DONE]" {
-        return vec![Piece::Stop(None)];
+/// Tool call arguments arrive as JSON text; anything unparsable is passed on
+/// as `{ "_raw": text }` so the caller can answer with an error.
+fn parse_args(raw: &str) -> Value {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return json!({});
     }
-    let Ok(v) = serde_json::from_str::<Value>(data) else {
-        return Vec::new();
-    };
-    if let Some(msg) = error_message(&v) {
-        return vec![Piece::Error(msg)];
+    match serde_json::from_str::<Value>(raw) {
+        Ok(v) if v.is_object() => v,
+        _ => json!({ "_raw": raw }),
     }
-    match kind {
-        Kind::Openai => {
-            let Some(choice) = v.get("choices").and_then(|c| c.get(0)) else {
-                return Vec::new();
-            };
-            let mut out = Vec::new();
-            if let Some(t) = choice.pointer("/delta/content").and_then(Value::as_str)
-                && !t.is_empty()
-            {
-                out.push(Piece::Text(t.to_string()));
-            }
-            if let Some(r) = choice.get("finish_reason").and_then(Value::as_str) {
-                out.push(Piece::Stop(Some(r.to_string())));
-            }
-            out
+}
+
+/// Arguments that are not an object (Gemini `args: null`, ...) become `{}` / `{ "_raw": ... }`.
+fn object_args(v: Option<&Value>) -> Value {
+    match v {
+        Some(v) if v.is_object() => v.clone(),
+        None | Some(Value::Null) => json!({}),
+        Some(v) => json!({ "_raw": v.to_string() }),
+    }
+}
+
+/// Prefix of ids generated here; Gemini only gets back ids it sent itself.
+const LOCAL_ID: &str = "nt_";
+
+/// Turns SSE events into answer pieces. Tool call arguments stream in
+/// fragments (OpenAI, Anthropic), so calls are assembled here and emitted
+/// once complete.
+pub struct StreamState {
+    kind: Kind,
+    /// index -> (id, name, arguments so far)
+    calls: BTreeMap<u64, (String, String, String)>,
+    /// ids for calls the provider sent without one: random per request, so
+    /// they never repeat across rounds of one conversation
+    prefix: String,
+    seq: usize,
+}
+
+impl StreamState {
+    pub fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            calls: BTreeMap::new(),
+            prefix: format!("{LOCAL_ID}{}_", &uuid::Uuid::new_v4().simple().to_string()[..8]),
+            seq: 0,
         }
-        Kind::Anthropic => match event {
-            "content_block_delta" => v
-                .pointer("/delta/text")
+    }
+
+    fn next_id(&mut self) -> String {
+        self.seq += 1;
+        format!("{}{}", self.prefix, self.seq)
+    }
+
+    /// Calls still being assembled when the stream ends.
+    pub fn finish(&mut self) -> Vec<Piece> {
+        std::mem::take(&mut self.calls)
+            .into_values()
+            .map(|(id, name, args)| {
+                Piece::Tool(ToolCall {
+                    id,
+                    name,
+                    arguments: parse_args(&args),
+                    signature: None,
+                })
+            })
+            .collect()
+    }
+
+    pub fn event(&mut self, event: &str, data: &str) -> Vec<Piece> {
+        let data = data.trim();
+        if self.kind == Kind::Openai && data == "[DONE]" {
+            let mut out = self.finish();
+            out.push(Piece::Stop(None));
+            return out;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            return Vec::new();
+        };
+        if let Some(msg) = error_message(&v) {
+            return vec![Piece::Error(msg)];
+        }
+        match self.kind {
+            Kind::Openai => self.openai(&v),
+            Kind::Anthropic => self.anthropic(event, &v),
+            Kind::Gemini => self.gemini(&v),
+        }
+    }
+
+    fn openai(&mut self, v: &Value) -> Vec<Piece> {
+        let Some(choice) = v.get("choices").and_then(|c| c.get(0)) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if let Some(t) = choice.pointer("/delta/content").and_then(Value::as_str)
+            && !t.is_empty()
+        {
+            out.push(Piece::Text(t.to_string()));
+        }
+        let deltas: Vec<Value> = choice
+            .pointer("/delta/tool_calls")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for (pos, tc) in deltas.iter().enumerate() {
+            let id = tc
+                .get("id")
                 .and_then(Value::as_str)
-                .filter(|t| !t.is_empty())
-                .map(|t| vec![Piece::Text(t.to_string())])
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            // Some compatible servers omit `index`: fall back to the position,
+            // and a new id at a used index starts a new call.
+            let mut index = tc.get("index").and_then(Value::as_u64).unwrap_or(pos as u64);
+            if let (Some(id), Some(existing)) = (&id, self.calls.get(&index))
+                && !existing.0.starts_with(LOCAL_ID)
+                && existing.0 != *id
+            {
+                index = self.calls.keys().next_back().map_or(0, |k| k + 1);
+            }
+            if !self.calls.contains_key(&index) {
+                let new_id = id.clone().unwrap_or_else(|| self.next_id());
+                self.calls.insert(index, (new_id, String::new(), String::new()));
+            }
+            let entry = self.calls.get_mut(&index).expect("inserted above");
+            if let Some(id) = id {
+                entry.0 = id;
+            }
+            // the name comes whole; some servers repeat it in every chunk
+            if let Some(n) = tc.pointer("/function/name").and_then(Value::as_str)
+                && entry.1.is_empty()
+            {
+                entry.1 = n.to_string();
+            }
+            if let Some(a) = tc.pointer("/function/arguments").and_then(Value::as_str) {
+                entry.2.push_str(a);
+            }
+        }
+        if let Some(r) = choice.get("finish_reason").and_then(Value::as_str) {
+            out.extend(self.finish());
+            out.push(Piece::Stop(Some(r.to_string())));
+        }
+        out
+    }
+
+    fn anthropic(&mut self, event: &str, v: &Value) -> Vec<Piece> {
+        let index = v.get("index").and_then(Value::as_u64).unwrap_or(0);
+        match event {
+            "content_block_start" => {
+                if let Some(b) = v.get("content_block")
+                    && b.get("type").and_then(Value::as_str) == Some("tool_use")
+                {
+                    let id = b.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+                    let name = b.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+                    self.calls.insert(index, (id, name, String::new()));
+                }
+                Vec::new()
+            }
+            "content_block_delta" => {
+                let delta = v.get("delta");
+                match delta.and_then(|d| d.get("type")).and_then(Value::as_str) {
+                    Some("input_json_delta") => {
+                        if let (Some(e), Some(part)) = (
+                            self.calls.get_mut(&index),
+                            delta.and_then(|d| d.get("partial_json")).and_then(Value::as_str),
+                        ) {
+                            e.2.push_str(part);
+                        }
+                        Vec::new()
+                    }
+                    _ => delta
+                        .and_then(|d| d.get("text"))
+                        .and_then(Value::as_str)
+                        .filter(|t| !t.is_empty())
+                        .map(|t| vec![Piece::Text(t.to_string())])
+                        .unwrap_or_default(),
+                }
+            }
+            "content_block_stop" => self
+                .calls
+                .remove(&index)
+                .map(|(id, name, args)| {
+                    vec![Piece::Tool(ToolCall {
+                        id,
+                        name,
+                        arguments: parse_args(&args),
+                        signature: None,
+                    })]
+                })
                 .unwrap_or_default(),
             "message_delta" => v
                 .pointer("/delta/stop_reason")
@@ -217,37 +498,55 @@ pub fn parse_event(kind: Kind, event: &str, data: &str) -> Vec<Piece> {
                 .unwrap_or_default(),
             "message_stop" => vec![Piece::Stop(None)],
             _ => Vec::new(),
-        },
-        Kind::Gemini => {
-            if let Some(reason) = v.pointer("/promptFeedback/blockReason").and_then(Value::as_str) {
-                return vec![Piece::Error(format!(
-                    "the request was blocked by the provider ({reason})"
-                ))];
-            }
-            let Some(cand) = v.get("candidates").and_then(|c| c.get(0)) else {
-                return Vec::new();
-            };
-            let mut out = Vec::new();
-            let text: String = cand
-                .pointer("/content/parts")
-                .and_then(Value::as_array)
-                .map(|parts| {
-                    parts
-                        .iter()
-                        // "thought" parts are the model's hidden reasoning
-                        .filter(|p| p.get("thought").and_then(Value::as_bool) != Some(true))
-                        .filter_map(|p| p.get("text")?.as_str())
-                        .collect()
-                })
-                .unwrap_or_default();
-            if !text.is_empty() {
-                out.push(Piece::Text(text));
-            }
-            if let Some(r) = cand.get("finishReason").and_then(Value::as_str) {
-                out.push(Piece::Stop(Some(r.to_string())));
-            }
-            out
         }
+    }
+
+    fn gemini(&mut self, v: &Value) -> Vec<Piece> {
+        if let Some(reason) = v.pointer("/promptFeedback/blockReason").and_then(Value::as_str) {
+            return vec![Piece::Error(format!(
+                "the request was blocked by the provider ({reason})"
+            ))];
+        }
+        let Some(cand) = v.get("candidates").and_then(|c| c.get(0)) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut text = String::new();
+        for part in cand
+            .pointer("/content/parts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(fc) = part.get("functionCall") {
+                let id = fc
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .unwrap_or_else(|| self.next_id());
+                out.push(Piece::Tool(ToolCall {
+                    id,
+                    name: fc.get("name").and_then(Value::as_str).unwrap_or_default().to_string(),
+                    arguments: object_args(fc.get("args")),
+                    signature: part.get("thoughtSignature").and_then(Value::as_str).map(String::from),
+                }));
+                continue;
+            }
+            // "thought" parts are the model's hidden reasoning
+            if part.get("thought").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            if let Some(t) = part.get("text").and_then(Value::as_str) {
+                text.push_str(t);
+            }
+        }
+        if !text.is_empty() {
+            out.insert(0, Piece::Text(text));
+        }
+        if let Some(r) = cand.get("finishReason").and_then(Value::as_str) {
+            out.push(Piece::Stop(Some(r.to_string())));
+        }
+        out
     }
 }
 
@@ -281,92 +580,223 @@ mod tests {
         }
     }
 
+    fn msg(role: Role, content: &str) -> ChatMessage {
+        ChatMessage {
+            role,
+            content: content.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            name: None,
+        }
+    }
+
     fn msgs() -> Vec<ChatMessage> {
         vec![
-            ChatMessage {
-                role: Role::User,
-                content: "ping 8.8.8.8 lambat".into(),
-            },
-            ChatMessage {
-                role: Role::Assistant,
-                content: "Coba traceroute.".into(),
-            },
-            ChatMessage {
-                role: Role::User,
-                content: "sudah".into(),
-            },
+            msg(Role::User, "ping 8.8.8.8 lambat"),
+            msg(Role::Assistant, "Coba traceroute."),
+            msg(Role::User, "sudah"),
         ]
+    }
+
+    /// assistant calls run_command, the tool answers
+    fn tool_round() -> Vec<ChatMessage> {
+        let mut call = msg(Role::Assistant, "Saya cek dulu.");
+        call.tool_calls.push(ToolCall {
+            id: "c1".into(),
+            name: "run_command".into(),
+            arguments: json!({ "command": "df -h" }),
+            signature: Some("sig".into()),
+        });
+        let mut result = msg(Role::Tool, "exit 0\n/dev/sda1 50%");
+        result.tool_call_id = Some("c1".into());
+        result.name = Some("run_command".into());
+        vec![msg(Role::User, "disk?"), call, result]
+    }
+
+    fn tools() -> Vec<ToolSpec> {
+        vec![ToolSpec {
+            name: "run_command".into(),
+            description: "Run a command".into(),
+            parameters: json!({ "type": "object", "properties": { "command": { "type": "string" } } }),
+        }]
+    }
+
+    fn feed(st: &mut StreamState, events: &[(&str, &str)]) -> Vec<Piece> {
+        let mut out: Vec<Piece> = events.iter().flat_map(|(e, d)| st.event(e, d)).collect();
+        out.extend(st.finish());
+        out
     }
 
     #[test]
     fn openai_request_and_stream() {
         let p = provider(Kind::Openai, "https://api.openai.com/v1/", "gpt-x");
-        let r = chat_request(&p, Some("sk-1"), "sys", &msgs());
+        let r = chat_request(&p, Some("sk-1"), "sys", &msgs(), &[]);
         assert_eq!(r.url, "https://api.openai.com/v1/chat/completions");
         assert!(r.headers.contains(&("authorization", "Bearer sk-1".into())));
         assert_eq!(r.body["messages"][0]["role"], "system");
         assert_eq!(r.body["messages"][2]["role"], "assistant");
-        assert_eq!(r.body["stream"], true);
+        assert!(r.body.get("tools").is_none());
 
-        let no_key = chat_request(&p, None, "", &msgs());
+        let no_key = chat_request(&p, None, "", &msgs(), &[]);
         assert!(no_key.headers.iter().all(|(h, _)| *h != "authorization"));
-        assert_eq!(no_key.body["messages"][0]["role"], "user");
 
+        let mut st = StreamState::new(Kind::Openai);
         assert_eq!(
-            parse_event(
-                Kind::Openai,
-                "",
-                r#"{"choices":[{"delta":{"content":"Halo"},"finish_reason":null}]}"#
+            feed(
+                &mut st,
+                &[
+                    ("", r#"{"choices":[{"delta":{"content":"Halo"},"finish_reason":null}]}"#),
+                    ("", r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#),
+                    ("", "[DONE]"),
+                ]
             ),
-            vec![Piece::Text("Halo".into())]
+            vec![
+                Piece::Text("Halo".into()),
+                Piece::Stop(Some("stop".into())),
+                Piece::Stop(None)
+            ]
         );
         assert_eq!(
-            parse_event(Kind::Openai, "", r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#),
-            vec![Piece::Stop(Some("stop".into()))]
-        );
-        assert_eq!(parse_event(Kind::Openai, "", "[DONE]"), vec![Piece::Stop(None)]);
-        assert_eq!(
-            parse_event(Kind::Openai, "", r#"{"error":{"message":"bad model"}}"#),
+            StreamState::new(Kind::Openai).event("", r#"{"error":{"message":"bad model"}}"#),
             vec![Piece::Error("bad model".into())]
+        );
+    }
+
+    #[test]
+    fn openai_tools() {
+        let p = provider(Kind::Openai, "https://x/v1", "m");
+        let r = chat_request(&p, None, "", &tool_round(), &tools());
+        assert_eq!(r.body["tools"][0]["function"]["name"], "run_command");
+        let m = &r.body["messages"];
+        assert_eq!(m[1]["tool_calls"][0]["id"], "c1");
+        assert_eq!(m[1]["tool_calls"][0]["function"]["arguments"], r#"{"command":"df -h"}"#);
+        assert_eq!(m[2]["role"], "tool");
+        assert_eq!(m[2]["tool_call_id"], "c1");
+
+        let mut st = StreamState::new(Kind::Openai);
+        let out = feed(
+            &mut st,
+            &[
+                (
+                    "",
+                    r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"run_command","arguments":""}}]}}]}"#,
+                ),
+                (
+                    "",
+                    r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":"}}]}}]}"#,
+                ),
+                (
+                    "",
+                    r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"uptime\"}"}}]}}]}"#,
+                ),
+                ("", r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#),
+            ],
+        );
+        assert_eq!(
+            out,
+            vec![
+                Piece::Tool(ToolCall {
+                    id: "call_a".into(),
+                    name: "run_command".into(),
+                    arguments: json!({ "command": "uptime" }),
+                    signature: None
+                }),
+                Piece::Stop(Some("tool_calls".into())),
+            ]
         );
     }
 
     #[test]
     fn anthropic_request_and_stream() {
         let p = provider(Kind::Anthropic, "https://api.anthropic.com/v1", "claude-x");
-        let r = chat_request(&p, Some("ak"), "sys", &msgs());
+        let r = chat_request(&p, Some("ak"), "sys", &msgs(), &[]);
         assert_eq!(r.url, "https://api.anthropic.com/v1/messages");
         assert!(r.headers.contains(&("x-api-key", "ak".into())));
         assert!(r.headers.contains(&("anthropic-version", ANTHROPIC_VERSION.into())));
         assert_eq!(r.body["system"], "sys");
         assert_eq!(r.body["max_tokens"], ANTHROPIC_MAX_TOKENS);
         assert_eq!(r.body["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(r.body["messages"][0]["content"][0]["text"], "ping 8.8.8.8 lambat");
 
+        let mut st = StreamState::new(Kind::Anthropic);
         assert_eq!(
-            parse_event(
-                Kind::Anthropic,
-                "content_block_delta",
-                r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hai"}}"#
+            feed(
+                &mut st,
+                &[
+                    (
+                        "content_block_delta",
+                        r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hai"}}"#
+                    ),
+                    (
+                        "message_delta",
+                        r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#
+                    ),
+                    ("ping", r#"{"type":"ping"}"#),
+                ]
             ),
-            vec![Piece::Text("Hai".into())]
+            vec![Piece::Text("Hai".into()), Piece::Stop(Some("end_turn".into()))]
         );
         assert_eq!(
-            parse_event(
-                Kind::Anthropic,
-                "message_delta",
-                r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#
-            ),
-            vec![Piece::Stop(Some("end_turn".into()))]
-        );
-        assert_eq!(
-            parse_event(
-                Kind::Anthropic,
+            StreamState::new(Kind::Anthropic).event(
                 "error",
                 r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#
             ),
             vec![Piece::Error("Overloaded".into())]
         );
-        assert!(parse_event(Kind::Anthropic, "ping", r#"{"type":"ping"}"#).is_empty());
+    }
+
+    #[test]
+    fn anthropic_tools() {
+        let p = provider(Kind::Anthropic, "https://a/v1", "m");
+        let mut history = tool_round();
+        history.push(msg(Role::User, "lanjut"));
+        let r = chat_request(&p, Some("k"), "", &history, &tools());
+        assert_eq!(r.body["tools"][0]["input_schema"]["type"], "object");
+        let m = r.body["messages"].as_array().unwrap();
+        assert_eq!(m.len(), 3);
+        assert_eq!(m[1]["content"][1]["type"], "tool_use");
+        assert_eq!(m[1]["content"][1]["input"]["command"], "df -h");
+        // the tool result and the next question share one user turn
+        assert_eq!(m[2]["role"], "user");
+        assert_eq!(m[2]["content"][0]["type"], "tool_result");
+        assert_eq!(m[2]["content"][0]["tool_use_id"], "c1");
+        assert_eq!(m[2]["content"][1]["text"], "lanjut");
+
+        let mut st = StreamState::new(Kind::Anthropic);
+        let out = feed(
+            &mut st,
+            &[
+                (
+                    "content_block_start",
+                    r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"run_command","input":{}}}"#,
+                ),
+                (
+                    "content_block_delta",
+                    r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"comm"}}"#,
+                ),
+                (
+                    "content_block_delta",
+                    r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"and\":\"ss -tlnp\"}"}}"#,
+                ),
+                ("content_block_stop", r#"{"type":"content_block_stop","index":1}"#),
+                (
+                    "message_delta",
+                    r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#,
+                ),
+            ],
+        );
+        assert_eq!(
+            out,
+            vec![
+                Piece::Tool(ToolCall {
+                    id: "toolu_1".into(),
+                    name: "run_command".into(),
+                    arguments: json!({ "command": "ss -tlnp" }),
+                    signature: None
+                }),
+                Piece::Stop(Some("tool_use".into())),
+            ]
+        );
     }
 
     #[test]
@@ -376,7 +806,7 @@ mod tests {
             "https://generativelanguage.googleapis.com/v1beta",
             "models/gemini-x",
         );
-        let r = chat_request(&p, Some("gk"), "sys", &msgs());
+        let r = chat_request(&p, Some("gk"), "sys", &msgs(), &[]);
         assert_eq!(
             r.url,
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:streamGenerateContent?alt=sse"
@@ -386,37 +816,117 @@ mod tests {
         assert_eq!(r.body["contents"][1]["role"], "model");
         assert_eq!(r.body["systemInstruction"]["parts"][0]["text"], "sys");
 
+        let mut st = StreamState::new(Kind::Gemini);
         assert_eq!(
-            parse_event(
-                Kind::Gemini,
+            st.event(
                 "",
                 r#"{"candidates":[{"content":{"parts":[{"text":"x","thought":true},{"text":"A"},{"text":"B"}],"role":"model"},"finishReason":"STOP"}]}"#
             ),
             vec![Piece::Text("AB".into()), Piece::Stop(Some("STOP".into()))]
         );
         assert_eq!(
-            parse_event(Kind::Gemini, "", r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#),
+            st.event("", r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#),
             vec![Piece::Error("the request was blocked by the provider (SAFETY)".into())]
         );
     }
 
     #[test]
-    fn normalizes_turns() {
-        let m = |role, c: &str| ChatMessage {
-            role,
-            content: c.into(),
-        };
-        let out = normalize(&[
-            m(Role::Assistant, "old"),
-            m(Role::User, "a"),
-            m(Role::User, "b"),
-            m(Role::Assistant, ""),
-            m(Role::Assistant, "c"),
-        ]);
-        assert_eq!(out.len(), 2);
-        assert_eq!(out[0].role, Role::User);
-        assert_eq!(out[0].content, "a\n\nb");
-        assert_eq!(out[1].content, "c");
+    fn gemini_tools() {
+        let p = provider(Kind::Gemini, "https://g/v1beta", "gemini-x");
+        let r = chat_request(&p, Some("k"), "", &tool_round(), &tools());
+        assert_eq!(r.body["tools"][0]["functionDeclarations"][0]["name"], "run_command");
+        let c = r.body["contents"].as_array().unwrap();
+        assert_eq!(c[1]["parts"][1]["functionCall"]["args"]["command"], "df -h");
+        assert_eq!(c[1]["parts"][1]["thoughtSignature"], "sig");
+        assert_eq!(c[2]["role"], "user");
+        assert_eq!(c[2]["parts"][0]["functionResponse"]["name"], "run_command");
+
+        let mut st = StreamState::new(Kind::Gemini);
+        assert_eq!(
+            st.event(
+                "",
+                r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"run_command","args":{"command":"uptime"}},"thoughtSignature":"s1"}],"role":"model"},"finishReason":"STOP"}]}"#
+            ),
+            vec![
+                Piece::Tool(ToolCall {
+                    id: format!("{}1", st.prefix),
+                    name: "run_command".into(),
+                    arguments: json!({ "command": "uptime" }),
+                    signature: Some("s1".into())
+                }),
+                Piece::Stop(Some("STOP".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn gemini_ids_and_prefix() {
+        let p = provider(Kind::Gemini, "https://g/v1beta", "gemini-x");
+        let r = chat_request(&p, Some("k"), "", &tool_round(), &tools());
+        let c = r.body["contents"].as_array().unwrap();
+        // c1 came from the provider (not made up here): echoed on both sides
+        assert_eq!(c[1]["parts"][1]["functionCall"]["id"], "c1");
+        assert_eq!(c[2]["parts"][0]["functionResponse"]["id"], "c1");
+        let st = StreamState::new(Kind::Gemini);
+        assert!(st.prefix.starts_with(LOCAL_ID));
+        assert_ne!(StreamState::new(Kind::Gemini).prefix, st.prefix);
+    }
+
+    #[test]
+    fn openai_calls_without_index_stay_separate() {
+        let mut st = StreamState::new(Kind::Openai);
+        let out = feed(
+            &mut st,
+            &[
+                (
+                    "",
+                    r#"{"choices":[{"delta":{"tool_calls":[{"id":"a","function":{"name":"run_command","arguments":"{}"}},{"id":"b","function":{"name":"run_command","arguments":"{}"}}]}}]}"#,
+                ),
+                (
+                    "",
+                    r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"run_command","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#,
+                ),
+            ],
+        );
+        let calls: Vec<(String, String)> = out
+            .into_iter()
+            .filter_map(|p| match p {
+                Piece::Tool(c) => Some((c.id, c.name)),
+                _ => None,
+            })
+            .collect();
+        let ids: Vec<&str> = calls.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, vec!["a", "b", "c"]);
+        assert!(calls.iter().all(|(_, n)| n == "run_command"));
+    }
+
+    #[test]
+    fn history_starts_with_user_and_merges_turns() {
+        let p = provider(Kind::Anthropic, "https://a/v1", "m");
+        let mut orphan = msg(Role::Tool, "old");
+        orphan.tool_call_id = Some("gone".into());
+        let history = vec![
+            msg(Role::Assistant, "old"),
+            orphan,
+            msg(Role::User, "a"),
+            msg(Role::User, "b"),
+            msg(Role::Assistant, ""),
+            msg(Role::Assistant, "c"),
+        ];
+        let r = chat_request(&p, Some("k"), "", &history, &[]);
+        let m = r.body["messages"].as_array().unwrap();
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[0]["role"], "user");
+        assert_eq!(m[0]["content"].as_array().unwrap().len(), 2);
+        assert_eq!(m[1]["content"][0]["text"], "c");
+    }
+
+    #[test]
+    fn bad_tool_arguments_are_kept_raw() {
+        assert_eq!(parse_args("{oops"), json!({ "_raw": "{oops" }));
+        assert_eq!(parse_args(""), json!({}));
+        assert_eq!(parse_args("null"), json!({ "_raw": "null" }));
+        assert_eq!(object_args(Some(&Value::Null)), json!({}));
     }
 
     #[test]
