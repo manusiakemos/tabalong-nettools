@@ -163,6 +163,28 @@ invoke('ssh_exec', { taskId, execId, command, timeoutMs? }) -> ExecOutput   // c
 invoke('ssh_exec_cancel', { execId }) -> void
 ```
 
-`ExecOutput`: `stdout, stderr` (masing-masing paling banyak 64 KB), `exitCode` (nullable), `signal` (nullable), `timedOut, cancelled, truncated, durationMs`. Batas waktu bawaan 30 detik (maksimum 300). Saat batas waktu atau dibatalkan, app mengirim sinyal `KILL` (bila server mendukung) lalu menutup channel; model diberi tahu perintah mungkin masih berjalan. Server yang menolak exec (mis. perangkat jaringan) menghasilkan galat yang jelas. Perintah berjalan di channel sendiri pada koneksi yang sama, jadi terminal pengguna tidak terganggu; tiap perintah memakai shell baru.
+`ExecOutput`: `stdout, stderr` (masing-masing paling banyak 64 KB), `exitCode` (nullable), `signal` (nullable), `timedOut, cancelled, truncated, durationMs`. Batas waktu bawaan 30 detik (maksimum 300). Saat batas waktu atau dibatalkan, app mengirim sinyal `KILL` (bila server mendukung) lalu menutup channel; model diberi tahu perintah mungkin masih berjalan. Server yang menolak exec (mis. perangkat jaringan) menghasilkan galat yang jelas. Stdin perintah langsung ditutup (EOF), jadi program yang menunggu input (mis. pertanyaan berkas konfigurasi dpkg) langsung mendapat akhir input alih-alih menggantung sampai batas waktu. Perintah berjalan di channel sendiri pada koneksi yang sama, jadi terminal pengguna tidak terganggu; tiap perintah memakai shell baru.
 
 Untuk kedua cara, persetujuan diputuskan UI (`isReadOnly` di `app/src/lib/ai.ts`). Yang langsung dijalankan hanya perintah dari daftar izin yang tidak bisa mengubah host, menjalankan program lain, atau mengirim data ke mana pun: pembaca murni (mis. `ls`, `cat`, `df`, `ps`, `grep`) dan perintah dengan argumen yang diperiksa (mis. `ss` tanpa `-K`, `ip ... show`, `systemctl status`, `journalctl` tanpa `-f`/`--vacuum`, `docker ps`, `iptables -L`), juga bila disambung pipe. Perintah dicocokkan dengan nama saja, tidak pernah lewat path. Selain itu menunggu tombol **Jalankan**/**Tolak**: `;`, `&&`, `||`, `&`, substitusi, backslash, redirect (kecuali `2>/dev/null` dan `2>&1`), awalan variabel, glob/variabel pada perintah yang argumennya diperiksa, dan **semua perintah yang membuka koneksi jaringan** (`ping`, `curl`, `dig`, `nc`, dll.), karena keluaran server bisa menyetir model untuk mengirim data ke host lain. Perintah yang cocok dengan pola berisiko diberi peringatan. Setiap panggilan tool selalu dijawab (hasil, ditolak, atau dibatalkan) agar riwayat tetap valid. Satu pertanyaan paling banyak 15 putaran model; Stop membatalkan stream, persetujuan yang menunggu, dan perintah yang sedang berjalan. Keluaran yang dikirim ke model dipotong ke 6.000 karakter terakhir per aliran.
+
+### Asisten DevOps (layar Asisten AI)
+
+Di layar Asisten AI, model mengelola Daftar Server dan menjalankan perintah lewat SSH di server tersimpan, satu atau banyak sekaligus (mis. "cek update apt di semua server grup proxmox"). Logikanya ada di `app/src/lib/devops.ts`; setiap panggilan tool tampil sebagai kartu.
+
+| Tool | Isi | Persetujuan |
+|---|---|---|
+| `list_servers { group?, query? }` | Server (id, nama, host, port, grup, tag, login SSH, catatan), daftar grup, dan label kredensial SSH tersimpan | Tidak (data lokal) |
+| `add_server { name, host, port?, group?, tags?, notes?, sshUser?, credential? }` | Menambah server; `credential` = label kredensial tersimpan | Ya |
+| `update_server { server, ...field }` | Mengubah field yang diberikan saja; string kosong dan `port: 0` menghapus nilai | Ya |
+| `remove_server { server }` | Menghapus server (kredensialnya tetap) | Ya |
+| `run_on_servers { command, reason?, servers?, group?, tag?, all?, timeoutSec? }` | Satu perintah di banyak server; semua filter yang diberikan harus cocok | Perintah hanya-baca tidak; lainnya satu persetujuan untuk seluruh batch |
+
+`server` = id, nama persis, atau host. Nama yang tidak ditemukan atau cocok dengan lebih dari satu server ditolak sebelum apa pun dijalankan. Model tidak pernah melihat atau membuat password dan private key: kredensial disimpan pengguna di alat SSH, dan model hanya menunjuknya lewat label. Hasil `list_servers` (termasuk catatan server, dipotong 200 karakter) dan keluaran perintah dikirim ke penyedia AI yang sudah disetujui pengguna, sama seperti konteks lain.
+
+```
+invoke('server_exec', { serverId, execId, command, timeoutMs?, onEvent: Channel<TaskEvent> }) -> ExecOutput
+invoke('ssh_exec_cancel', { execId }) -> void        // juga menghentikan server_exec
+invoke('ssh_hostkey_reply', { taskId: execId, fingerprint, accept, remember }) -> void
+```
+
+`server_exec` membaca server dari SQLite dan kredensialnya dari keychain, login (pengguna = `sshUser` server atau pengguna kredensial; port = `port` server atau 22; batas sambung 10 detik), menjalankan perintah di channel tanpa PTY, lalu memutus koneksi. Server tanpa `sshCredentialId` ditolak dan di kartu tampil "dilewati". Host key mengikuti aturan SSH: kunci yang belum dikenal atau berubah dikirim sebagai event `hostKey` di `onEvent`, ditampilkan satu per satu dengan dialog host key yang sama, dan dijawab dengan `execId` sebagai `taskId`. Batas waktu perintah bawaan 60 detik dari backend (maksimum 3.600); UI memakai 30 detik untuk perintah hanya-baca dan 600 detik untuk yang disetujui, kecuali model memberi `timeoutSec`. Saat batas waktu atau Stop, app mengirim `KILL` lalu menutup channel. Paling banyak 4 server berjalan bersamaan dan 50 server per panggilan. Keluaran yang dikirim ke model berbagi jatah 12.000 karakter untuk satu batch (paling sedikit 600 karakter terakhir per aliran per server). Keluaran tidak disimpan ke Recent Tasks.

@@ -461,6 +461,7 @@ pub fn run() {
             ssh::sftp_cancel,
             ssh::ssh_exec,
             ssh::ssh_exec_cancel,
+            ssh::server_exec,
             ai::ai_key_set,
             ai::ai_key_delete,
             ai::ai_key_has,

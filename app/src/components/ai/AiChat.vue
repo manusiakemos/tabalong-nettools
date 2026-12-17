@@ -8,6 +8,7 @@ import { Chip } from '@/components/ui/chip'
 import EmptyState from '@/components/EmptyState.vue'
 import AiMessage from './AiMessage.vue'
 import AiToolCard from './AiToolCard.vue'
+import AiAgentCard from './AiAgentCard.vue'
 import { usesHistoryExpansion } from '@/lib/termAgent'
 import {
   RUN_COMMAND,
@@ -21,6 +22,7 @@ import {
   terminalSafe,
   toolResultText,
   withContext,
+  type AiAgent,
   type AiCommandRunner,
   type AiContextSource,
   type AiMode,
@@ -43,11 +45,15 @@ const props = defineProps<{
   /** asked right away when the chat opens (e.g. "explain this result") */
   autoPrompt?: string
   suggestions?: string[]
+  /** text above the suggestions of an empty chat */
+  intro?: string
   canInsert?: boolean
   /** parent-owned history (mutated in place) to keep the chat across open/close */
   history?: AiMsg[]
   /** lets the model run commands (SSH session); read-only ones run without asking */
   runner?: AiCommandRunner
+  /** other tools, run by the owning screen (DevOps: server list and commands on saved servers) */
+  agent?: AiAgent
   /**
    * Shared with `history`: a run that is still finishing in a previous chat
    * instance (side panel swapped for the sheet) keeps this one from sending.
@@ -127,14 +133,14 @@ async function send(text?: string) {
       messages.push(msg)
       scrollDown()
       current = await ai.ask(
-        systemPrompt(props.mode, { host: props.host, runner: props.runner?.kind }),
+        systemPrompt(props.mode, { host: props.host, runner: props.runner?.kind, agent: props.agent?.context?.() }),
         history(),
         (delta) => {
           msg.content += delta
           scrollDown()
         },
         () => aborted,
-        props.runner ? { specs: [runCommandTool(props.runner.kind)], onCall: (call) => msg.tools!.push(newRun(call)) } : undefined,
+        toolsFor(msg),
       )
       if (!current) {
         messages.pop()
@@ -149,7 +155,7 @@ async function send(text?: string) {
       const reason = await current.done
       current = null
       const runs = msg.tools ?? []
-      if (!runs.length || !props.runner) {
+      if (!runs.length || !(props.runner || props.agent)) {
         if (reason === 'cancelled') msg.notice = t('ai.stopped')
         else if (isCutShort(reason)) msg.notice = t('ai.cutShort', { reason })
         else if (!msg.content.trim()) msg.notice = t('ai.emptyAnswer')
@@ -200,6 +206,16 @@ function history(): AiChatMessage[] {
     })
 }
 
+/** The tools the model may call in this chat, and where their calls go. */
+function toolsFor(msg: AiMsg) {
+  if (props.runner) {
+    return { specs: [runCommandTool(props.runner.kind)], onCall: (call: AiToolCall) => msg.tools!.push(newRun(call)) }
+  }
+  const agent = props.agent
+  if (agent) return { specs: agent.specs(), onCall: (call: AiToolCall) => msg.tools!.push(agent.describe(call)) }
+  return undefined
+}
+
 function newRun(call: AiToolCall): AiToolRun {
   const command = typeof call.arguments.command === 'string' ? call.arguments.command.trim() : ''
   const reason = typeof call.arguments.reason === 'string' ? call.arguments.reason.trim() : ''
@@ -207,8 +223,36 @@ function newRun(call: AiToolCall): AiToolRun {
   return { call, command, reason, auto, status: 'queued' }
 }
 
+/** Shows the approval buttons on a card and waits; false = denied (or stopped). */
+async function approve(run: AiToolRun): Promise<boolean> {
+  if (aborted) {
+    run.status = 'cancelled'
+    return false
+  }
+  run.status = 'pending'
+  scrollDown()
+  const ok = await new Promise<boolean>((resolve) => approvals.set(run.call.id, resolve))
+  approvals.delete(run.call.id)
+  if (!ok) run.status = aborted ? 'cancelled' : 'denied'
+  return ok
+}
+
 /** Runs one tool call: read-only commands right away, others after the user approves. */
 async function execute(run: AiToolRun) {
+  const agent = props.agent
+  if (agent && !props.runner) {
+    if (aborted) {
+      run.status = 'cancelled'
+      return
+    }
+    try {
+      await agent.execute(run, { approve: () => approve(run), aborted: () => aborted, changed: scrollDown })
+    } catch (e) {
+      run.status = 'error'
+      run.error = errorMessage(e)
+    }
+    return
+  }
   const runner = props.runner
   if (aborted || !runner) {
     run.status = 'cancelled'
@@ -263,16 +307,7 @@ async function execute(run: AiToolRun) {
   // read-only commands run on their own only where the runner allows it (bash/zsh with the hook)
   if (run.auto && runner.autoAllowed && !runner.autoAllowed()) run.auto = false
   run.warning = runner.warning?.() ?? undefined
-  if (!run.auto) {
-    run.status = 'pending'
-    scrollDown()
-    const ok = await new Promise<boolean>((resolve) => approvals.set(run.call.id, resolve))
-    approvals.delete(run.call.id)
-    if (!ok) {
-      run.status = aborted ? 'cancelled' : 'denied'
-      return
-    }
-  }
+  if (!run.auto && !(await approve(run))) return
   run.status = 'running'
   const execId = crypto.randomUUID()
   runningExec = execId
@@ -296,6 +331,7 @@ function stop() {
   current?.cancel()
   for (const resolve of approvals.values()) resolve(false)
   if (runningExec) props.runner?.cancel(runningExec)
+  props.agent?.cancel()
 }
 
 function clear() {
@@ -333,7 +369,7 @@ defineExpose({ send, clear })
     <template v-else>
       <div ref="scroller" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain pr-1" aria-live="polite">
         <div v-if="!messages.length" class="flex flex-col gap-3 py-2">
-          <p class="text-sm text-on-surface-variant">{{ t('ai.intro', { name: ai.active?.label ?? '' }) }}</p>
+          <p class="text-sm text-on-surface-variant">{{ intro ?? t('ai.intro', { name: ai.active?.label ?? '' }) }}</p>
           <div v-if="suggestions?.length" class="flex flex-wrap gap-2">
             <button
               v-for="s in suggestions"
@@ -363,7 +399,10 @@ defineExpose({ send, clear })
               @insert="(cmd) => emit('insert', cmd)"
             />
             <div v-if="m.tools?.length" class="mt-2 flex flex-col gap-2">
-              <AiToolCard v-for="r in m.tools" :key="r.call.id" :run="r" @decide="(ok: boolean) => decide(r.call.id, ok)" />
+              <template v-for="r in m.tools" :key="r.call.id">
+                <AiAgentCard v-if="r.title" :run="r" @decide="(ok: boolean) => decide(r.call.id, ok)" />
+                <AiToolCard v-else :run="r" @decide="(ok: boolean) => decide(r.call.id, ok)" />
+              </template>
             </div>
             <p v-if="m.notice && !m.error" class="mt-1 px-1 text-xs text-on-surface-variant">{{ m.notice }}</p>
             <p v-if="m.error" role="alert" class="mt-2 flex gap-2 rounded-md bg-surface-container px-3 py-2 text-sm">

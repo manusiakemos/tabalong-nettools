@@ -704,3 +704,32 @@ export function sshExec(taskId: string, execId: string, command: string, timeout
 export function sshExecCancel(execId: string): Promise<void> {
   return invoke<void>('ssh_exec_cancel', { execId })
 }
+
+/**
+ * Logs in to a saved server with its saved SSH credential, runs one command
+ * (no PTY) and disconnects (AI DevOps). A host key question arrives on
+ * `onHostKey`; answer it with `sshHostkeyReply(execId, ...)`. Stop with
+ * `sshExecCancel(execId)`.
+ */
+export function serverExec(
+  serverId: string,
+  execId: string,
+  command: string,
+  timeoutMs: number,
+  onHostKey: (prompt: HostKeyPrompt) => void,
+): Promise<ExecOutput> {
+  const onEvent = new Channel<TaskEvent>()
+  onEvent.onmessage = (ev) => {
+    if (ev.type === 'hostKey') {
+      onHostKey({
+        host: ev.host,
+        port: ev.port,
+        algorithm: ev.algorithm,
+        fingerprint: ev.fingerprint,
+        status: ev.status,
+        knownFingerprint: ev.knownFingerprint ?? null,
+      })
+    }
+  }
+  return invoke<ExecOutput>('server_exec', { serverId, execId, command, timeoutMs, onEvent })
+}
