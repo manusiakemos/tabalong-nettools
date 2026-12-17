@@ -23,6 +23,7 @@
     "@xterm/xterm": "^6.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "country-flag-emoji-polyfill": "^0.1.10",
     "jspdf": "^4.2.1",
     "lucide-vue-next": "^1.0.0",
     "markdown-it": "^15.0.3",

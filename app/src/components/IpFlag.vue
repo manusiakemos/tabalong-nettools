@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { cachedCountry, countryName, countryOf, flagEmoji, ipFlagsEnabled, isWindows } from '@/lib/geo'
+import {
+  FLAG_FONT_STACK,
+  cachedCountry,
+  countryName,
+  countryOf,
+  flagEmoji,
+  flagFontReady,
+  ipFlagsEnabled,
+  isWindows,
+  loadFlagFont,
+} from '@/lib/geo'
 import { useSettingsStore } from '@/stores/settings'
 
 const props = defineProps<{ ip?: string | null }>()
@@ -27,7 +37,17 @@ watch(
 )
 
 const label = computed(() => (cc.value ? `${countryName(cc.value, locale.value)} (${cc.value})` : ''))
-const asBadge = isWindows()
+const windows = isWindows()
+// Only fetched once a flag is actually shown.
+watch(
+  cc,
+  (v) => {
+    if (v && windows) loadFlagFont()
+  },
+  { immediate: true },
+)
+const asBadge = computed(() => windows && !flagFontReady.value)
+const emojiStyle = windows ? { fontFamily: FLAG_FONT_STACK } : undefined
 </script>
 
 <template>
@@ -44,6 +64,6 @@ const asBadge = isWindows()
     >
       {{ cc }}
     </span>
-    <span v-else class="text-[1.05em] leading-none" aria-hidden="true">{{ flagEmoji(cc) }}</span>
+    <span v-else class="text-[1.05em] leading-none" :style="emojiStyle" aria-hidden="true">{{ flagEmoji(cc) }}</span>
   </span>
 </template>
