@@ -8,6 +8,8 @@
  * - nothing is sent when the `ipFlags` setting is off or outside the Tauri app.
  */
 import { platform } from '@tauri-apps/plugin-os'
+import flagFontUrl from 'country-flag-emoji-polyfill/dist/TwemojiCountryFlags.woff2?url'
+import { shallowRef } from 'vue'
 import { isTauri } from './ipc'
 import { isIpv4, parseIpv6 } from './net'
 import { useSettingsStore } from '@/stores/settings'
@@ -170,6 +172,33 @@ export function isWindows(): boolean {
     windowsCache = /Windows/i.test(navigator.userAgent)
   }
   return windowsCache
+}
+
+/**
+ * Segoe UI Emoji has no flag glyphs, so Windows draws flags with a bundled
+ * Twemoji font that covers only the regional-indicator letters. It is added
+ * through the FontFace API rather than an injected <style>, which the CSP nonce
+ * Tauri adds to style-src would block. Until it loads, IpFlag shows the code.
+ */
+export const FLAG_FONT_STACK = '"Twemoji Country Flags", "Segoe UI Emoji", sans-serif'
+export const flagFontReady = shallowRef(false)
+let flagFontRequested = false
+
+export function loadFlagFont(): void {
+  if (flagFontRequested || typeof FontFace === 'undefined') return
+  flagFontRequested = true
+  const face = new FontFace('Twemoji Country Flags', `url(${flagFontUrl}) format('woff2')`, {
+    unicodeRange: 'U+1F1E6-1F1FF',
+    display: 'swap',
+  })
+  document.fonts.add(face)
+  face.load().then(
+    () => (flagFontReady.value = true),
+    () => {
+      // Missing or blocked font: keep the country-code badge.
+      document.fonts.delete(face)
+    },
+  )
 }
 
 const namesCache = new Map<string, Intl.DisplayNames | null>()
