@@ -222,6 +222,7 @@ pub fn validate_base_url(raw: &str, allow_http: bool) -> Result<(), String> {
     }
 }
 
+/// The UI recognizes this error by its start (PLAIN_HTTP_REFUSED in app/src/stores/ai.ts).
 const PLAIN_HTTP_ERR: &str =
     "use https, or http only for a server on this device or the local network (or tick \"Allow http to this address\")";
 
@@ -632,6 +633,11 @@ mod tests {
         assert!(v("ftp://x/v1").is_err());
         assert!(v("https://user:pw@api.example.com").is_err());
         assert!(v("not a url").is_err());
+    }
+
+    #[test]
+    fn plain_http_error_keeps_the_prefix_the_ui_matches() {
+        assert!(PLAIN_HTTP_ERR.starts_with("use https, or http only"));
     }
 
     #[test]

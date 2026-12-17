@@ -55,12 +55,10 @@ const allowHttp = computed({
   get: () => !!form.allowHttpHost && form.allowHttpHost === hostOf(form.baseUrl),
   set: (v: boolean) => (form.allowHttpHost = v ? hostOf(form.baseUrl) : ''),
 })
-/** host the backend refused plain http for (a host name that resolved to a non-local address) */
-const refusedHost = ref('')
-/** Shown for non-local IP literals; for host names only once ticked or refused. */
+/** Shown for non-local IP literals; for host names once ticked, refused by the backend or saved as allowed. */
 const showAllowHttp = computed(() => {
   const h = plainHttpHost(form.baseUrl)
-  return h === 'remote' || (h === 'name' && (allowHttp.value || refusedHost.value === hostOf(form.baseUrl)))
+  return h === 'remote' || (h === 'name' && (allowHttp.value || ai.allowHttpOffered.includes(hostOf(form.baseUrl))))
 })
 
 watch(open, (o) => {
@@ -73,7 +71,7 @@ watch(open, (o) => {
   savedOrigin = p ? originOf(p.baseUrl) : ''
   models.value = []
   error.value = null
-  refusedHost.value = ''
+  if (p?.allowHttp) ai.offerAllowHttp(p.baseUrl)
   if (p) {
     const match = AI_PRESETS.find((x) => x.kind === p.kind && x.baseUrl === p.baseUrl)
     Object.assign(form, {
@@ -127,7 +125,7 @@ function validate(): boolean {
 function showError(e: unknown) {
   const msg = errorMessage(e)
   if (msg.startsWith(PLAIN_HTTP_REFUSED)) {
-    refusedHost.value = hostOf(form.baseUrl)
+    ai.offerAllowHttp(form.baseUrl)
     error.value = t('ai.allowHttpRequired')
   } else {
     error.value = msg

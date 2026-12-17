@@ -135,6 +135,16 @@ export const useAiStore = defineStore('ai', () => {
   const hasKey = ref<Record<string, boolean>>({})
   /** null until checked */
   const keychain = ref<boolean | null>(null)
+  /**
+   * host:port values (host names) for which the provider dialog offers "allow
+   * http": refused by the backend this session, or already allowed.
+   */
+  const allowHttpOffered = ref<string[]>([])
+
+  function offerAllowHttp(url: string) {
+    const h = hostOf(url)
+    if (!allowHttpOffered.value.includes(h)) allowHttpOffered.value = [...allowHttpOffered.value, h]
+  }
 
   const providers = computed(() => settings.values.aiProviders)
   const active = computed(() => providers.value.find((p) => p.id === settings.values.aiActive) ?? providers.value[0] ?? null)
@@ -251,7 +261,13 @@ export const useAiStore = defineStore('ai', () => {
       requestId = await aiChat(p, system, messages, channel, tools?.specs)
       if (cancelled || aborted()) void aiCancel(requestId)
     } catch (e) {
-      settle.reject(e instanceof Error ? e : new Error(String(e)))
+      const msg = e instanceof Error ? e.message : String(e)
+      if (msg.startsWith(PLAIN_HTTP_REFUSED)) {
+        offerAllowHttp(p.baseUrl)
+        settle.reject(new Error(t('ai.allowHttpRequiredChat')))
+      } else {
+        settle.reject(e instanceof Error ? e : new Error(msg))
+      }
     }
     return {
       done,
@@ -262,5 +278,19 @@ export const useAiStore = defineStore('ai', () => {
     }
   }
 
-  return { hasKey, keychain, providers, active, ready, refreshKeys, saveProvider, deleteProvider, setActive, ensureConsent, ask }
+  return {
+    hasKey,
+    keychain,
+    allowHttpOffered,
+    providers,
+    active,
+    ready,
+    offerAllowHttp,
+    refreshKeys,
+    saveProvider,
+    deleteProvider,
+    setActive,
+    ensureConsent,
+    ask,
+  }
 })

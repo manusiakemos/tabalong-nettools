@@ -616,6 +616,8 @@ const en: typeof id = {
     consentTitle: 'Send data to {name}?',
     consentBody:
       'Your question and any attached context (such as terminal output or a tool result) will be sent to {host} with your API key and handled under that provider\'s policies. Do not attach passwords or secrets.',
+    allowHttpRequiredChat:
+      'This AI provider uses http to an address that is not local. Use https, or tick "Allow http to this address" for this provider in Settings if the server is on an internal network.',
     consentPlainHttp: 'The connection to this provider uses http without encryption.',
     consentAccept: 'Agree and send',
     noProvider: 'No AI provider yet. Add one in Settings.',

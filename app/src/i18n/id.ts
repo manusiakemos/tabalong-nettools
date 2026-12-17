@@ -614,6 +614,8 @@ export default {
     consentTitle: 'Kirim data ke {name}?',
     consentBody:
       'Pertanyaan Anda dan konteks yang dilampirkan (mis. keluaran terminal atau hasil alat) akan dikirim ke {host} memakai kunci API Anda, dan diproses sesuai kebijakan penyedia tersebut. Jangan lampirkan kata sandi atau data rahasia.',
+    allowHttpRequiredChat:
+      'Penyedia AI ini memakai http ke alamat yang bukan alamat lokal. Pakai https, atau centang "Izinkan http ke alamat ini" pada penyedia ini di Pengaturan bila server ada di jaringan internal.',
     consentPlainHttp: 'Koneksi ke penyedia ini memakai http tanpa enkripsi.',
     consentAccept: 'Setuju dan kirim',
     noProvider: 'Belum ada penyedia AI. Tambahkan di Pengaturan.',
