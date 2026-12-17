@@ -223,7 +223,7 @@ pub fn validate_base_url(raw: &str, allow_http: bool) -> Result<(), String> {
 }
 
 const PLAIN_HTTP_ERR: &str =
-    "use https, or http only for a server on this device or the local network (or allow http for this provider)";
+    "use https, or http only for a server on this device or the local network (or tick \"Allow http to this address\")";
 
 fn host_ip(host: &str) -> Option<IpAddr> {
     host.trim_start_matches('[').trim_end_matches(']').parse().ok()
@@ -639,6 +639,7 @@ mod tests {
         assert!(validate_base_url("http://30.10.10.113:20128/v1", true).is_ok());
         assert!(validate_base_url("ftp://30.10.10.113/v1", true).is_err());
         assert!(validate_base_url("http://user:pw@30.10.10.113/v1", true).is_err());
+        assert!(validate_base_url("http://[2001:db8::1]/v1", true).is_ok());
     }
 
     #[tokio::test]
@@ -648,6 +649,8 @@ mod tests {
         assert!(check_plain_http("http://10.0.0.5:11434/v1", false).await.is_ok());
         assert!(check_plain_http("http://8.8.8.8/v1", false).await.is_err());
         assert!(check_plain_http("http://30.10.10.113:20128/v1", true).await.is_ok());
+        // allowed host names are not resolved (no DNS in this test)
+        assert!(check_plain_http("http://nonexistent.invalid/v1", true).await.is_ok());
     }
 
     #[test]

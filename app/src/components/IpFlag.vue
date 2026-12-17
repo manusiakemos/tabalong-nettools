@@ -38,7 +38,14 @@ watch(
 
 const label = computed(() => (cc.value ? `${countryName(cc.value, locale.value)} (${cc.value})` : ''))
 const windows = isWindows()
-if (windows) loadFlagFont()
+// Only fetched once a flag is actually shown.
+watch(
+  cc,
+  (v) => {
+    if (v && windows) loadFlagFont()
+  },
+  { immediate: true },
+)
 const asBadge = computed(() => windows && !flagFontReady.value)
 const emojiStyle = windows ? { fontFamily: FLAG_FONT_STACK } : undefined
 </script>

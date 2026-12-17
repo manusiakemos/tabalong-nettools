@@ -54,6 +54,10 @@ cargo test --workspace
 
 CI (`.github/workflows/ci.yml`) menjalankan semuanya di Linux, plus clippy dan test `netkit` di Windows.
 
+## Pihak ketiga
+
+- Gambar bendera di Windows memakai font Twemoji Country Flags dari paket [`country-flag-emoji-polyfill`](https://github.com/talkjs/country-flag-emoji-polyfill) (kode: MIT, TalkJS). Grafis bendera dari [Twemoji](https://github.com/twitter/twemoji), © Twitter, Inc. dan kontributor lain, berlisensi [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Catatan platform
 
 - **Ping dan Trace Route** memakai socket ICMP datagram tanpa root (macOS, iOS, Linux, Android) atau `IcmpSendEcho` (Windows, IPv4). Bila ICMP tidak tersedia, Ping otomatis beralih ke TCP ping.

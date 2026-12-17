@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import Field from '@/components/Field.vue'
 import { aiModels, type AiKind, type AiProvider } from '@/lib/ipc'
 import { errorMessage } from '@/lib/format'
-import { AI_PRESETS, allowHttpApplies, originOf, plainHttpHost, useAiStore } from '@/stores/ai'
+import { AI_PRESETS, PLAIN_HTTP_REFUSED, hostOf, originOf, plainHttpHost, useAiStore } from '@/stores/ai'
 import { useUiStore } from '@/stores/ui'
 
 /**
@@ -32,7 +32,8 @@ const form = reactive({
   baseUrl: '',
   model: '',
   key: '',
-  allowHttp: false,
+  /** host:port the "allow http" box was ticked for; another address needs a new tick */
+  allowHttpHost: '',
 })
 const models = ref<string[]>([])
 const error = ref<string | null>(null)
@@ -50,7 +51,17 @@ const keyStored = computed(
   () => editing.value && !!ai.hasKey[props.provider!.id] && originOf(props.provider!.baseUrl) === originOf(form.baseUrl),
 )
 const keyRequired = computed(() => form.kind !== 'openai' || preset.value.keyRequired)
-const showAllowHttp = computed(() => allowHttpApplies(form.baseUrl))
+const allowHttp = computed({
+  get: () => !!form.allowHttpHost && form.allowHttpHost === hostOf(form.baseUrl),
+  set: (v: boolean) => (form.allowHttpHost = v ? hostOf(form.baseUrl) : ''),
+})
+/** host the backend refused plain http for (a host name that resolved to a non-local address) */
+const refusedHost = ref('')
+/** Shown for non-local IP literals; for host names only once ticked or refused. */
+const showAllowHttp = computed(() => {
+  const h = plainHttpHost(form.baseUrl)
+  return h === 'remote' || (h === 'name' && (allowHttp.value || refusedHost.value === hostOf(form.baseUrl)))
+})
 
 watch(open, (o) => {
   if (!o) {
@@ -62,6 +73,7 @@ watch(open, (o) => {
   savedOrigin = p ? originOf(p.baseUrl) : ''
   models.value = []
   error.value = null
+  refusedHost.value = ''
   if (p) {
     const match = AI_PRESETS.find((x) => x.kind === p.kind && x.baseUrl === p.baseUrl)
     Object.assign(form, {
@@ -71,7 +83,7 @@ watch(open, (o) => {
       baseUrl: p.baseUrl,
       model: p.model,
       key: '',
-      allowHttp: p.allowHttp === true,
+      allowHttpHost: p.allowHttp ? hostOf(p.baseUrl) : '',
     })
   } else {
     applyPreset('openai')
@@ -81,7 +93,7 @@ watch(open, (o) => {
 function applyPreset(id: string) {
   const p = AI_PRESETS.find((x) => x.id === id)
   if (!p) return
-  Object.assign(form, { preset: id, label: id === 'custom' ? '' : p.label, kind: p.kind, baseUrl: p.baseUrl, model: '', allowHttp: false })
+  Object.assign(form, { preset: id, label: id === 'custom' ? '' : p.label, kind: p.kind, baseUrl: p.baseUrl, model: '', allowHttpHost: '' })
   models.value = []
 }
 
@@ -92,7 +104,7 @@ function draft(): AiProvider {
     kind: form.kind,
     baseUrl: form.baseUrl,
     model: form.model,
-    allowHttp: form.allowHttp,
+    allowHttp: allowHttp.value,
   }
 }
 
@@ -101,7 +113,7 @@ function validate(): boolean {
     error.value = t('ai.baseUrlInvalid')
     return false
   }
-  if (plainHttpHost(form.baseUrl) === 'remote' && !form.allowHttp) {
+  if (plainHttpHost(form.baseUrl) === 'remote' && !allowHttp.value) {
     error.value = t('ai.allowHttpRequired')
     return false
   }
@@ -110,6 +122,16 @@ function validate(): boolean {
     return false
   }
   return true
+}
+
+function showError(e: unknown) {
+  const msg = errorMessage(e)
+  if (msg.startsWith(PLAIN_HTTP_REFUSED)) {
+    refusedHost.value = hostOf(form.baseUrl)
+    error.value = t('ai.allowHttpRequired')
+  } else {
+    error.value = msg
+  }
 }
 
 /** Saves first (the backend reads the key from the keychain), then lists the models. */
@@ -125,7 +147,7 @@ async function fetchModels() {
     else if (!form.model || !list.includes(form.model)) form.model = list[0]
     ui.toast(t('ai.connectionOk', { n: list.length }), 'success')
   } catch (e) {
-    error.value = errorMessage(e)
+    showError(e)
   } finally {
     loadingModels.value = false
   }
@@ -150,7 +172,7 @@ async function submit() {
     ui.toast(t('ai.providerSaved'), 'success')
     open.value = false
   } catch (e) {
-    error.value = errorMessage(e)
+    showError(e)
   } finally {
     saving.value = false
   }
@@ -186,7 +208,7 @@ async function submit() {
           <Input id="ai-base" v-model="form.baseUrl" class="font-mono" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" />
         </Field>
         <div v-if="showAllowHttp" class="flex items-start gap-3 rounded-md bg-surface px-4 py-3">
-          <Checkbox id="ai-allow-http" v-model="form.allowHttp" class="mt-0.5" />
+          <Checkbox id="ai-allow-http" v-model="allowHttp" class="mt-0.5" />
           <div class="flex flex-col gap-0.5">
             <Label for="ai-allow-http">{{ t('ai.allowHttp') }}</Label>
             <span class="text-xs text-on-surface-variant">{{ t('ai.allowHttpHint') }}</span>

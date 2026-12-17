@@ -187,7 +187,7 @@ let flagFontRequested = false
 export function loadFlagFont(): void {
   if (flagFontRequested || typeof FontFace === 'undefined') return
   flagFontRequested = true
-  const face = new FontFace('Twemoji Country Flags', `url(${flagFontUrl}) format('woff2')`, {
+  const face = new FontFace('Twemoji Country Flags', `url("${flagFontUrl}") format('woff2')`, {
     unicodeRange: 'U+1F1E6-1F1FF',
     display: 'swap',
   })

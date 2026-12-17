@@ -591,12 +591,12 @@ const en: typeof id = {
       gemini: 'Google Gemini',
     },
     baseUrl: 'Base URL',
-    baseUrlHint: 'Must be https. http only for a server on this device or the local network (e.g. Ollama).',
+    baseUrlHint: 'Must be https. http only for a server on this device, the local network (e.g. Ollama), or an internal server you allow.',
     baseUrlInvalid: 'The base URL must start with http:// or https://',
     allowHttp: 'Allow http to this address',
     allowHttpHint:
       'For a server on an internal network whose address is not a private IP (e.g. 30.x.x.x). The API key and the conversation are sent unencrypted, so use this only on a network you trust.',
-    allowHttpRequired: 'This address is not a local IP. Use https, or tick "Allow http to this address" if the server is on an internal network.',
+    allowHttpRequired: 'This address is not a local address. Use https, or tick "Allow http to this address" if the server is on an internal network.',
     apiKey: 'API key',
     apiKeyOptional: 'API key (optional)',
     keyHint: 'Stored in the system keychain.',
@@ -616,6 +616,7 @@ const en: typeof id = {
     consentTitle: 'Send data to {name}?',
     consentBody:
       'Your question and any attached context (such as terminal output or a tool result) will be sent to {host} with your API key and handled under that provider\'s policies. Do not attach passwords or secrets.',
+    consentPlainHttp: 'The connection to this provider uses http without encryption.',
     consentAccept: 'Agree and send',
     noProvider: 'No AI provider yet. Add one in Settings.',
     notReady: 'The AI assistant is not set up',

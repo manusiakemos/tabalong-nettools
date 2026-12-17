@@ -102,6 +102,9 @@ export function plainHttpHost(url: string): 'local' | 'remote' | 'name' | null {
   return local ? 'local' : 'remote'
 }
 
+/** Start of the backend error for refused plain http (PLAIN_HTTP_ERR in src-tauri/src/ai/mod.rs). */
+export const PLAIN_HTTP_REFUSED = 'use https, or http only'
+
 /** The "allow http" choice only means something for a non-local http:// host. */
 export function allowHttpApplies(url: string): boolean {
   const h = plainHttpHost(url)
@@ -168,8 +171,11 @@ export const useAiStore = defineStore('ai', () => {
     }
     const list = isNew ? [...providers.value, profile] : providers.value.map((x) => (x.id === profile.id ? profile : x))
     await settings.set('aiProviders', list)
-    // A changed endpoint is a different recipient: ask again before sending.
-    if (old && hostOf(old.baseUrl) !== hostOf(profile.baseUrl)) await revokeConsent(profile.id)
+    // A changed endpoint is a different recipient, and newly allowed plain
+    // http changes what is exposed: ask again before sending.
+    if (old && (hostOf(old.baseUrl) !== hostOf(profile.baseUrl) || (profile.allowHttp && !old.allowHttp))) {
+      await revokeConsent(profile.id)
+    }
     if (isNew && (!settings.values.aiActive || !providers.value.some((x) => x.id === settings.values.aiActive))) {
       await settings.set('aiActive', profile.id)
     }
@@ -207,7 +213,7 @@ export const useAiStore = defineStore('ai', () => {
     if (settings.values.aiConsent.includes(p.id)) return true
     const ok = await ui.confirm({
       title: t('ai.consentTitle', { name: p.label }),
-      description: t('ai.consentBody', { host: hostOf(p.baseUrl) }),
+      description: t('ai.consentBody', { host: hostOf(p.baseUrl) }) + (p.allowHttp ? ` ${t('ai.consentPlainHttp')}` : ''),
       confirmLabel: t('ai.consentAccept'),
     })
     if (ok) await settings.set('aiConsent', [...settings.values.aiConsent, p.id])

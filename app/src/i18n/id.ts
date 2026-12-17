@@ -589,12 +589,12 @@ export default {
       gemini: 'Google Gemini',
     },
     baseUrl: 'Base URL',
-    baseUrlHint: 'Wajib https. http hanya untuk server di perangkat ini atau jaringan lokal (mis. Ollama).',
+    baseUrlHint: 'Wajib https. http hanya untuk server di perangkat ini, jaringan lokal (mis. Ollama), atau server internal yang Anda izinkan.',
     baseUrlInvalid: 'Base URL harus diawali http:// atau https://',
     allowHttp: 'Izinkan http ke alamat ini',
     allowHttpHint:
       'Untuk server di jaringan internal yang alamatnya bukan IP privat (mis. 30.x.x.x). Kunci API dan percakapan dikirim tanpa enkripsi, jadi pakai hanya di jaringan yang Anda percayai.',
-    allowHttpRequired: 'Alamat ini bukan IP lokal. Pakai https, atau centang "Izinkan http ke alamat ini" bila server ada di jaringan internal.',
+    allowHttpRequired: 'Alamat ini bukan alamat lokal. Pakai https, atau centang "Izinkan http ke alamat ini" bila server ada di jaringan internal.',
     apiKey: 'Kunci API',
     apiKeyOptional: 'Kunci API (opsional)',
     keyHint: 'Disimpan di keychain sistem.',
@@ -614,6 +614,7 @@ export default {
     consentTitle: 'Kirim data ke {name}?',
     consentBody:
       'Pertanyaan Anda dan konteks yang dilampirkan (mis. keluaran terminal atau hasil alat) akan dikirim ke {host} memakai kunci API Anda, dan diproses sesuai kebijakan penyedia tersebut. Jangan lampirkan kata sandi atau data rahasia.',
+    consentPlainHttp: 'Koneksi ke penyedia ini memakai http tanpa enkripsi.',
     consentAccept: 'Setuju dan kirim',
     noProvider: 'Belum ada penyedia AI. Tambahkan di Pengaturan.',
     notReady: 'Asisten AI belum siap',
