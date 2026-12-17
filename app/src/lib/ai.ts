@@ -5,10 +5,11 @@
 import MarkdownIt from 'markdown-it'
 import { i18n } from '@/i18n'
 import { stripAnsi } from './format'
-import type { AiToolCall, AiToolSpec, ExecOutput } from './ipc'
+import type { AiToolCall, AiToolSpec, ExecOutput, ExpectedLogin } from './ipc'
 import type { TermRunState } from './termAgent'
 
-export type AiMode = 'ssh' | 'result' | 'general'
+/** ssh: an open SSH session; result: a tool result; devops: the AI screen, with the server list */
+export type AiMode = 'ssh' | 'result' | 'devops'
 
 /** Text the user can attach to a question (terminal output, a tool result, ...). */
 export interface AiContextSource {
@@ -42,6 +43,59 @@ export interface AiToolRun {
   error?: string
   /** shown on the approval card (e.g. the terminal prompt was not recognised) */
   warning?: string
+  /** agent tools (DevOps): what the call does; such runs get their own card */
+  title?: string
+  /** agent tools: details shown on the card (server fields, changes) */
+  fields?: { label: string; value: string }[]
+  /** agent tools: one entry per server a command runs on */
+  targets?: AiTargetRun[]
+  /** agent tools: the approval is destructive (delete, risky command) */
+  danger?: boolean
+  /** agent tools: label of the approve button */
+  approveLabel?: string
+  /** agent tools: what the model receives, set by the agent */
+  result?: string
+}
+
+/** One server of a command run on several servers. */
+export interface AiTargetRun {
+  serverId: string
+  name: string
+  host: string
+  /** `user@host:port` it logs in as (shown on the card) */
+  login?: string
+  /** the login as approved; the backend refuses a server that changed since */
+  expected?: ExpectedLogin
+  /** skipped: cannot run there (no saved SSH credential) */
+  status: 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'skipped'
+  output?: ExecOutput
+  error?: string
+}
+
+/** What an agent gets from the chat while it runs a call. */
+export interface AiAgentIo {
+  /** shows the approval buttons and waits for the user; false = denied or stopped */
+  approve: () => Promise<boolean>
+  /** Stop was pressed */
+  aborted: () => boolean
+  /** the card changed (keeps the chat scrolled down) */
+  changed: () => void
+}
+
+/**
+ * Tools beyond `run_command`, run by the screen that owns the chat (the
+ * DevOps assistant). Every call gets a card and a result for the model.
+ */
+export interface AiAgent {
+  specs: () => AiToolSpec[]
+  /** builds the card for a call, while the answer still streams */
+  describe: (call: AiToolCall) => AiToolRun
+  /** runs a call (asking `io.approve()` when needed) and sets `run.result` */
+  execute: (run: AiToolRun, io: AiAgentIo) => Promise<void>
+  /** Stop: cancels whatever runs now */
+  cancel: () => void
+  /** extra system prompt text (e.g. the saved groups) */
+  context?: () => string
 }
 
 /** One chat turn as kept in memory. */
@@ -115,6 +169,7 @@ export const TOOL_OUTPUT_MAX = 6000
 /** What the model receives for a command it asked to run. */
 export function toolResultText(run: AiToolRun): string {
   if (run.status === 'denied') return 'The user declined to run this command. Ask or suggest an alternative.'
+  if (run.result !== undefined) return run.result
   if (run.status === 'cancelled') return 'Cancelled by the user before it finished.'
   if (run.status === 'error' || !run.output) return `Could not run the command: ${run.error ?? 'unknown error'}`
   const o = run.output
@@ -147,7 +202,7 @@ const BASE =
   'Be concise and practical. Use Markdown. Put every shell command in a fenced code block with a language tag. ' +
   'Never claim you ran anything you did not run. If information is missing, say what to check next.'
 
-export function systemPrompt(mode: AiMode, extra?: { host?: string; runner?: AiCommandRunner['kind'] }): string {
+export function systemPrompt(mode: AiMode, extra?: { host?: string; runner?: AiCommandRunner['kind']; agent?: string }): string {
   const parts = [BASE, `Always answer in ${language()}.`]
   if (mode === 'ssh' && extra?.runner === 'terminal') {
     parts.push(
@@ -184,12 +239,32 @@ export function systemPrompt(mode: AiMode, extra?: { host?: string; runner?: AiC
         '(loss, latency, timeouts, closed or unexpected ports, DNS problems), name the likely causes, and suggest concrete next steps.',
     )
   }
-  if (mode === 'general') {
+  if (mode === 'devops') {
     parts.push(
-      'You cannot open connections from this screen. If the user wants you to log in to a server or run commands on it, ' +
-        'tell them to open the SSH tool, connect, and open the AI assistant there (the sparkles button): in that panel you ' +
-        'run commands on the server yourself.',
+      "You are also the user's DevOps assistant for the servers saved in My Server List in this app. Use the tools: " +
+        'list_servers to see the servers (call it before acting on servers unless you just did), add_server, update_server and ' +
+        'remove_server to manage the list (the user approves every change), and run_on_servers to run one shell command over SSH ' +
+        'on one or many servers at once, chosen by group, tag or names. Never say you cannot reach the servers: use the tools. ' +
+        "Each run logs in with the server's saved SSH user and credential, runs the command in a fresh non-interactive shell " +
+        'without a TTY, and disconnects, so cd and variables do not carry over, and nothing may wait for input: use ' +
+        'DEBIAN_FRONTEND=noninteractive apt-get -y, --no-pager, ping -c 4, top -b -n 1, journalctl -n 100 --no-pager. ' +
+        'When the login user is not root, use sudo -n: a sudo password cannot be typed here; if sudo needs one, tell the user. ' +
+        'Debian, Ubuntu and Proxmox package updates: to check, run apt list --upgradable 2>/dev/null (read-only, uses the package ' +
+        'lists from the last update); to refresh the lists, apt-get update; to install, DEBIAN_FRONTEND=noninteractive apt-get -y ' +
+        '-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade (stdin is closed, so a config file prompt ' +
+        'would fail), but on Proxmox VE hosts always dist-upgrade instead of plain upgrade. Mention when a reboot is needed ' +
+        '(/var/run/reboot-required, or a newer kernel installed than the running one), and never reboot without being asked. ' +
+        'Read-only commands run immediately; anything else waits for the user to approve the whole batch, so first say what will ' +
+        'change and on which servers. Warn clearly about reboots, service restarts, deletions, and firewall, sshd or network changes. ' +
+        'Check before you change, and for a risky change try one server before the rest. A command still running at its timeout ' +
+        '(30 s read-only, 30 min approved by default) is killed, which can leave dpkg half done: give package upgrades timeoutSec 3600, ' +
+        'and if one was cut off, check dpkg --audit and repair with dpkg --configure -a. ' +
+        'After a run, summarise per server (a short table: server, result) and cite the evidence. ' +
+        'Passwords and private keys are never shown to you and you cannot create them: the user saves SSH credentials in the SSH ' +
+        'tool, and you assign one to a server by its label. A server without a saved credential cannot be reached until the user ' +
+        'assigns one. The port of a server with an SSH login is its SSH port (empty = 22). Unknown host keys are confirmed by the user.',
     )
+    if (extra?.agent) parts.push(extra.agent)
   }
   return parts.join('\n\n')
 }
@@ -297,6 +372,21 @@ export function terminalSafe(text: string): string {
     .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '')
     .trim()
 }
+
+/**
+ * Invisible or reordering characters (zero-width, bidi overrides, line
+ * separators, C0/C1 controls other than tab and newline): the command shown
+ * on an approval card could read differently from the one that runs.
+ */
+// eslint-disable-next-line no-control-regex
+const HIDDEN = /[\p{Cf}\u2028\u2029\x00-\x08\x0b-\x1f\x7f-\x9f]/u
+
+export function hasHiddenChars(cmd: string): boolean {
+  return HIDDEN.test(cmd)
+}
+
+export const HIDDEN_CHARS_ERROR =
+  'the command contains invisible or control characters (zero-width, bidi, carriage return); send it as plain text'
 
 const RISKY: RegExp[] = [
   /\brm\s+(-[a-z]*[rf][a-z]*\s+)+/i,

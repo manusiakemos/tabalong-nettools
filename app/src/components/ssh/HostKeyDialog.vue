@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ShieldAlert, ShieldQuestionMark } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
@@ -17,18 +17,28 @@ import type { HostKeyPrompt } from '@/lib/ipc'
  * Closing the dialog any other way counts as Reject.
  */
 const props = defineProps<{ prompt: HostKeyPrompt | null }>()
-const emit = defineEmits<{ reply: [accept: boolean, remember: boolean] }>()
+/** `fingerprint`: the key this answer is about (the one on screen when it was given) */
+const emit = defineEmits<{ reply: [accept: boolean, remember: boolean, fingerprint: string] }>()
 const { t } = useI18n()
 
+/** Accepting is enabled shortly after a key appears, so a click aimed at the previous question cannot accept a new one. */
+const ARM_MS = 600
+
 const confirmed = ref(false)
+const armed = ref(false)
+let armTimer: ReturnType<typeof setTimeout> | undefined
 const rejectBtn = ref<InstanceType<typeof Button> | null>(null)
 const changed = computed(() => props.prompt?.status === 'changed')
-const canAccept = computed(() => !changed.value || confirmed.value)
+const canAccept = computed(() => armed.value && (!changed.value || confirmed.value))
+
+function reply(accept: boolean, remember: boolean) {
+  if (props.prompt) emit('reply', accept, remember, props.prompt.fingerprint)
+}
 
 const open = computed({
   get: () => !!props.prompt,
   set: (v) => {
-    if (!v && props.prompt) emit('reply', false, false)
+    if (!v) reply(false, false)
   },
 })
 
@@ -36,9 +46,14 @@ watch(
   () => props.prompt,
   (p) => {
     confirmed.value = false
+    armed.value = false
+    clearTimeout(armTimer)
+    if (p) armTimer = setTimeout(() => (armed.value = true), ARM_MS)
     if (p?.status === 'changed') void nextTick(() => (rejectBtn.value?.$el as HTMLElement | undefined)?.focus())
   },
+  { immediate: true },
 )
+onBeforeUnmount(() => clearTimeout(armTimer))
 
 /** Keep focus on Reject for a changed key instead of the first focusable element. */
 function onOpenAutoFocus(e: Event) {
@@ -93,13 +108,13 @@ function onOpenAutoFocus(e: Event) {
         </div>
 
         <DialogFooter class="gap-2">
-          <Button ref="rejectBtn" :variant="changed ? 'default' : 'outline'" @click="emit('reply', false, false)">
+          <Button ref="rejectBtn" :variant="changed ? 'default' : 'outline'" @click="reply(false, false)">
             {{ t('ssh.reject') }}
           </Button>
-          <Button variant="outline" :disabled="!canAccept" @click="emit('reply', true, false)">
+          <Button variant="outline" :disabled="!canAccept" @click="reply(true, false)">
             {{ t('ssh.acceptOnce') }}
           </Button>
-          <Button :variant="changed ? 'outline' : 'default'" :disabled="!canAccept" @click="emit('reply', true, true)">
+          <Button :variant="changed ? 'outline' : 'default'" :disabled="!canAccept" @click="reply(true, true)">
             {{ t('ssh.acceptRemember') }}
           </Button>
         </DialogFooter>

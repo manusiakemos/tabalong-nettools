@@ -6,7 +6,7 @@
 //! only ever sees a password or a private key for the duration of one session.
 
 use std::future::Future;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -26,6 +26,9 @@ use crate::{Ctx, Error, Result};
 
 /// How long the user has to answer a host key question.
 pub const HOST_KEY_TIMEOUT: Duration = Duration::from_secs(120);
+/// [`exec_once`]: time for the banner, key exchange and authentication,
+/// on top of the TCP connect timeout and the host key question.
+const LOGIN_SLACK: Duration = Duration::from_secs(30);
 const TRANSFER_CHUNK: usize = 64 * 1024;
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
@@ -352,6 +355,10 @@ impl SshConn {
         let open = async {
             let channel = self.handle.channel_open_session().await?;
             channel.exec(true, command).await?;
+            // Nothing is ever typed here: a program that reads stdin (a
+            // dpkg config prompt, `cat` without a file) gets end of input
+            // instead of waiting until the timeout.
+            channel.eof().await?;
             Ok::<_, russh::Error>(channel)
         };
         let mut channel = tokio::select! {
@@ -524,17 +531,17 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Connects, authenticates and runs an interactive shell until the server
-/// closes it, `input` closes, or the task is cancelled. `on_connected` gets the
-/// connection once the shell is open so SFTP can be used alongside it.
-pub async fn run(
-    p: SshParams,
-    ctx: &Ctx,
-    mut input: mpsc::Receiver<Vec<u8>>,
-    mut resize: ResizeRx,
-    verifier: Arc<dyn HostKeyVerifier>,
-    on_connected: impl FnOnce(Arc<SshConn>),
-) -> Result<SshSummary> {
+/// A logged-in session, before any channel is opened.
+struct Session {
+    handle: Handle<Client>,
+    ip: IpAddr,
+    username: String,
+    /// SHA-256 fingerprint of the accepted host key
+    fingerprint: String,
+}
+
+/// Connects, verifies the host key and authenticates.
+async fn connect(p: &SshParams, ctx: &Ctx, verifier: Arc<dyn HostKeyVerifier>) -> Result<Session> {
     let username = p.username.trim().to_string();
     if username.is_empty() {
         return Err(Error::InvalidParams("username is required".into()));
@@ -602,7 +609,35 @@ pub async fn run(
             format!("authentication failed (the server accepts: {allowed})")
         }));
     }
+    let fingerprint = accepted
+        .lock()
+        .map(|a| a.clone().unwrap_or_default())
+        .unwrap_or_default();
+    Ok(Session {
+        handle,
+        ip,
+        username,
+        fingerprint,
+    })
+}
 
+/// Connects, authenticates and runs an interactive shell until the server
+/// closes it, `input` closes, or the task is cancelled. `on_connected` gets the
+/// connection once the shell is open so SFTP can be used alongside it.
+pub async fn run(
+    p: SshParams,
+    ctx: &Ctx,
+    mut input: mpsc::Receiver<Vec<u8>>,
+    mut resize: ResizeRx,
+    verifier: Arc<dyn HostKeyVerifier>,
+    on_connected: impl FnOnce(Arc<SshConn>),
+) -> Result<SshSummary> {
+    let Session {
+        handle,
+        ip,
+        username,
+        fingerprint,
+    } = connect(&p, ctx, verifier).await?;
     let mut channel = handle
         .channel_open_session()
         .await
@@ -624,10 +659,6 @@ pub async fn run(
         .await
         .map_err(|e| Error::Other(e.to_string()))?;
 
-    let fingerprint = accepted
-        .lock()
-        .map(|a| a.clone().unwrap_or_default())
-        .unwrap_or_default();
     let conn = Arc::new(SshConn {
         handle,
         sftp: OnceCell::new(),
@@ -689,6 +720,42 @@ pub async fn run(
     summary.duration_ms = started.elapsed().as_millis() as u64;
     let _ = started_ms;
     outcome.map(|()| summary)
+}
+
+/// Connects, runs one command without a PTY (as [`SshConn::exec`]) and
+/// disconnects. Used by the AI DevOps assistant for saved servers that have
+/// no open terminal. `timeout` covers the command only. Logging in (TCP,
+/// SSH banner, key exchange, the host key question and authentication) has
+/// its own deadline, so a host that accepts TCP and then stays silent cannot
+/// hold a caller forever. Everything stops on `ctx.cancel` (as
+/// [`Error::Cancelled`]).
+pub async fn exec_once(
+    p: SshParams,
+    ctx: &Ctx,
+    verifier: Arc<dyn HostKeyVerifier>,
+    command: &str,
+    timeout: Duration,
+    max_output: usize,
+) -> Result<ExecOutput> {
+    let login = Duration::from_millis(p.timeout_ms.clamp(1000, 60_000)) + HOST_KEY_TIMEOUT + LOGIN_SLACK;
+    let session = tokio::time::timeout(login, connect(&p, ctx, verifier))
+        .await
+        .map_err(|_| Error::Other("the server did not finish the SSH login in time".into()))??;
+    let conn = SshConn {
+        handle: session.handle,
+        sftp: OnceCell::new(),
+        // Not tied to `ctx.cancel`: a Stop must come back as `cancelled`
+        // output from `exec`, not as "the session has ended".
+        closed: CancellationToken::new(),
+    };
+    let out = conn.exec(command, timeout, max_output, &ctx.cancel).await;
+    conn.closed.cancel();
+    let _ = tokio::time::timeout(
+        Duration::from_millis(500),
+        conn.handle.disconnect(Disconnect::ByApplication, "", "en"),
+    )
+    .await;
+    out
 }
 
 async fn authenticate(

@@ -395,6 +395,153 @@ impl Drop for ExecGuard<'_> {
     }
 }
 
+/// Bounds for one `server_exec` command. Approved commands such as package
+/// upgrades can run for many minutes.
+const SERVER_EXEC_DEFAULT_TIMEOUT_MS: u64 = 60_000;
+const SERVER_EXEC_MAX_TIMEOUT_MS: u64 = 3_600_000;
+/// Connect timeout for `server_exec`, as in the SSH tool.
+const SERVER_EXEC_CONNECT_MS: u64 = 10_000;
+
+/// The login the user saw when approving a command: `server_exec` refuses to
+/// run when the saved server no longer matches it (another approved call, or
+/// an edit in My Server List, changed it in the meantime).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpectedLogin {
+    pub host: String,
+    pub port: Option<u16>,
+    pub ssh_user: Option<String>,
+    pub credential_id: String,
+}
+
+fn login_matches(server: &db::Server, expected: &ExpectedLogin) -> bool {
+    let user = |u: Option<&str>| u.map(str::trim).filter(|u| !u.is_empty()).map(str::to_owned);
+    server.host == expected.host
+        && server.port == expected.port
+        && user(server.ssh_user.as_deref()) == user(expected.ssh_user.as_deref())
+        && server.ssh_credential_id.as_deref() == Some(expected.credential_id.as_str())
+}
+
+/// SSH login of a saved server: its credential, the user (the server's own,
+/// else the credential's) and the port (the server's, else 22).
+fn server_login(server: &db::Server, cred: &SshCredential) -> Value {
+    let username = server
+        .ssh_user
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .unwrap_or(&cred.username);
+    json!({
+        "host": server.host,
+        "port": server.port.unwrap_or(22),
+        "username": username,
+        "auth": { "method": "saved", "credentialId": cred.id },
+        "timeoutMs": SERVER_EXEC_CONNECT_MS,
+        "keepaliveSec": 30,
+    })
+}
+
+/// Logs in to a saved server with its saved credential, runs one command on
+/// a channel without a PTY and disconnects (AI DevOps assistant). The UI
+/// decides whether the command needs the user's approval first. Host keys
+/// follow the SSH tool's rules: an unknown or changed key arrives as a
+/// `hostKey` event on `on_event` and is answered with `ssh_hostkey_reply`,
+/// using `exec_id` as the task id. `ssh_exec_cancel(exec_id)` stops it.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn server_exec(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server_id: String,
+    exec_id: String,
+    command: String,
+    expected: ExpectedLogin,
+    timeout_ms: Option<u64>,
+    on_event: Channel<TaskEvent>,
+) -> Result<netkit::ssh::ExecOutput, String> {
+    let command = command.trim().to_string();
+    if command.is_empty() || command.len() > 16 * 1024 {
+        return Err("the command is empty or too long".into());
+    }
+    if exec_id.is_empty() || exec_id.len() > 128 {
+        return Err("invalid exec id".into());
+    }
+    let timeout = timeout_ms
+        .unwrap_or(SERVER_EXEC_DEFAULT_TIMEOUT_MS)
+        .clamp(1_000, SERVER_EXEC_MAX_TIMEOUT_MS);
+    let (server, cred) = {
+        let conn = state.db()?;
+        let server = db::server_get(&conn, &server_id)?;
+        if !login_matches(&server, &expected) {
+            return Err(
+                "the SSH login of this server (host, port, user or credential) changed after the command was approved; not run"
+                    .into(),
+            );
+        }
+        let cred_id = server
+            .ssh_credential_id
+            .clone()
+            .filter(|c| !c.is_empty())
+            .ok_or("this server has no saved SSH credential; choose one in My Server List")?;
+        let cred = db::ssh_credential_get(&conn, &cred_id)?;
+        (server, cred)
+    };
+
+    let cancel = CancellationToken::new();
+    lock(&state.ssh.execs).insert(exec_id.clone(), cancel.clone());
+    if lock(&state.ssh.early_cancels).remove(&exec_id) {
+        cancel.cancel();
+    }
+    // removes the entry even if this future is dropped
+    let _guard = ExecGuard {
+        execs: &state.ssh.execs,
+        id: exec_id.clone(),
+    };
+    let started = std::time::Instant::now();
+    let cancelled = || netkit::ssh::ExecOutput {
+        cancelled: true,
+        duration_ms: started.elapsed().as_millis() as u64,
+        ..Default::default()
+    };
+
+    // The keychain can block on an OS prompt: off the async workers, and a
+    // Stop while it waits returns right away.
+    let id = cred.id.clone();
+    let secret = tokio::select! {
+        r = tauri::async_runtime::spawn_blocking(move || keychain::get(&id)) => r.map_err(|e| e.to_string())??,
+        _ = cancel.cancelled() => return Ok(cancelled()),
+    };
+    let params = resolve_params(&cred, secret, server_login(&server, &cred))?;
+    let params: netkit::ssh::SshParams =
+        serde_json::from_value(params).map_err(|e| format!("invalid SSH parameters: {e}"))?;
+
+    let ctx = Ctx::new(cancel, move |event| {
+        // host key questions and connection logs; nothing else is sent here
+        let _ = on_event.send(event);
+    });
+    let verifier = Arc::new(Verifier {
+        app,
+        task_id: exec_id.clone(),
+        ctx: ctx.clone(),
+    });
+    let result = netkit::ssh::exec_once(
+        params,
+        &ctx,
+        verifier,
+        &command,
+        std::time::Duration::from_millis(timeout),
+        EXEC_MAX_OUTPUT,
+    )
+    .await;
+    // a login given up while the host key question was open leaves it behind
+    lock(&state.ssh.waiters).remove(&exec_id);
+    match result {
+        Ok(out) => Ok(out),
+        Err(netkit::Error::Cancelled) => Ok(cancelled()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 #[tauri::command]
 pub fn ssh_exec_cancel(state: State<'_, AppState>, exec_id: String) {
     match lock(&state.ssh.execs).remove(&exec_id) {
@@ -597,5 +744,59 @@ mod tests {
             json!({ "method": "saved", "credentialId": "c1" })
         );
         assert!(!redact_params(&p).to_string().contains("BEGIN"));
+    }
+
+    #[test]
+    fn server_login_defaults() {
+        let cred = SshCredential {
+            id: "c1".into(),
+            username: "admin".into(),
+            kind: "key".into(),
+            ..Default::default()
+        };
+        let mut server = db::Server {
+            host: "pve1.lan".into(),
+            ssh_credential_id: Some("c1".into()),
+            ..Default::default()
+        };
+        let p = server_login(&server, &cred);
+        assert_eq!(p["username"], "admin");
+        assert_eq!(p["port"], 22);
+        assert_eq!(p["auth"], json!({ "method": "saved", "credentialId": "c1" }));
+        server.ssh_user = Some(" root ".into());
+        server.port = Some(2222);
+        let p = server_login(&server, &cred);
+        assert_eq!(p["username"], "root");
+        assert_eq!(p["port"], 2222);
+        server.ssh_user = Some("  ".into());
+        assert_eq!(server_login(&server, &cred)["username"], "admin");
+    }
+
+    #[test]
+    fn login_must_match_what_was_approved() {
+        let server = db::Server {
+            host: "pve1.lan".into(),
+            port: Some(22),
+            ssh_user: Some("root".into()),
+            ssh_credential_id: Some("c1".into()),
+            ..Default::default()
+        };
+        let expected = ExpectedLogin {
+            host: "pve1.lan".into(),
+            port: Some(22),
+            ssh_user: Some(" root ".into()),
+            credential_id: "c1".into(),
+        };
+        assert!(login_matches(&server, &expected));
+        let changed = |f: fn(&mut db::Server)| {
+            let mut s = server.clone();
+            f(&mut s);
+            login_matches(&s, &expected)
+        };
+        assert!(!changed(|s| s.host = "evil.example".into()));
+        assert!(!changed(|s| s.port = Some(2222)));
+        assert!(!changed(|s| s.ssh_user = None));
+        assert!(!changed(|s| s.ssh_credential_id = Some("c2".into())));
+        assert!(!changed(|s| s.ssh_credential_id = None));
     }
 }

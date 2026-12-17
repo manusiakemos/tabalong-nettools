@@ -220,6 +220,17 @@ pub fn servers_list(conn: &Connection) -> DbResult<Vec<Server>> {
     rows.collect::<Result<Vec<_>, _>>().map_err(err)
 }
 
+pub fn server_get(conn: &Connection, id: &str) -> DbResult<Server> {
+    conn.query_row(
+        "SELECT id, name, host, port, grp, tags, notes, sort_order, ssh_user, ssh_credential_id FROM servers WHERE id = ?1",
+        [id],
+        row_to_server,
+    )
+    .optional()
+    .map_err(err)?
+    .ok_or_else(|| "server not found".into())
+}
+
 pub fn server_save(conn: &Connection, mut s: Server) -> DbResult<Server> {
     validate_server(&s)?;
     s.name = s.name.trim().to_string();
@@ -641,6 +652,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.ssh_user.as_deref(), Some("admin"));
+        assert_eq!(server_get(&c, &s.id).unwrap(), s);
+        assert!(server_get(&c, "missing").is_err());
         assert_eq!(ssh_credential_get(&c, "c1").unwrap().label, "Router");
         ssh_credential_delete(&c, "c1").unwrap();
         assert!(ssh_credential_get(&c, "c1").is_err());

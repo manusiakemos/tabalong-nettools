@@ -339,6 +339,8 @@ pub struct StreamState {
     /// they never repeat across rounds of one conversation
     prefix: String,
     seq: usize,
+    /// call ids already sent in this answer
+    seen: std::collections::HashSet<String>,
 }
 
 impl StreamState {
@@ -348,6 +350,7 @@ impl StreamState {
             calls: BTreeMap::new(),
             prefix: format!("{LOCAL_ID}{}_", &uuid::Uuid::new_v4().simple().to_string()[..8]),
             seq: 0,
+            seen: Default::default(),
         }
     }
 
@@ -356,8 +359,37 @@ impl StreamState {
         format!("{}{}", self.prefix, self.seq)
     }
 
+    /// Every call of an answer gets its own id: the UI ties each approval
+    /// and result to the id, and providers reject repeated ids. Some proxies
+    /// and local servers send empty ids or the same id twice.
+    fn unique(&mut self, pieces: Vec<Piece>) -> Vec<Piece> {
+        pieces
+            .into_iter()
+            .map(|p| match p {
+                Piece::Tool(mut c) => {
+                    if c.id.is_empty() || self.seen.contains(&c.id) {
+                        c.id = self.next_id();
+                    }
+                    self.seen.insert(c.id.clone());
+                    Piece::Tool(c)
+                }
+                p => p,
+            })
+            .collect()
+    }
+
     /// Calls still being assembled when the stream ends.
     pub fn finish(&mut self) -> Vec<Piece> {
+        let pieces = self.take_calls();
+        self.unique(pieces)
+    }
+
+    pub fn event(&mut self, event: &str, data: &str) -> Vec<Piece> {
+        let pieces = self.parse(event, data);
+        self.unique(pieces)
+    }
+
+    fn take_calls(&mut self) -> Vec<Piece> {
         std::mem::take(&mut self.calls)
             .into_values()
             .map(|(id, name, args)| {
@@ -371,10 +403,10 @@ impl StreamState {
             .collect()
     }
 
-    pub fn event(&mut self, event: &str, data: &str) -> Vec<Piece> {
+    fn parse(&mut self, event: &str, data: &str) -> Vec<Piece> {
         let data = data.trim();
         if self.kind == Kind::Openai && data == "[DONE]" {
-            let mut out = self.finish();
+            let mut out = self.take_calls();
             out.push(Piece::Stop(None));
             return out;
         }
@@ -440,7 +472,7 @@ impl StreamState {
             }
         }
         if let Some(r) = choice.get("finish_reason").and_then(Value::as_str) {
-            out.extend(self.finish());
+            out.extend(self.take_calls());
             out.push(Piece::Stop(Some(r.to_string())));
         }
         out
@@ -898,6 +930,50 @@ mod tests {
         let ids: Vec<&str> = calls.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, vec!["a", "b", "c"]);
         assert!(calls.iter().all(|(_, n)| n == "run_command"));
+    }
+
+    #[test]
+    fn repeated_or_empty_call_ids_are_replaced() {
+        let ids = |kind: Kind, events: &[(&str, &str)]| -> Vec<String> {
+            let mut st = StreamState::new(kind);
+            feed(&mut st, events)
+                .into_iter()
+                .filter_map(|p| match p {
+                    Piece::Tool(c) => Some(c.id),
+                    _ => None,
+                })
+                .collect()
+        };
+        let openai = ids(
+            Kind::Openai,
+            &[(
+                "",
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"x","function":{"name":"a","arguments":"{}"}},{"index":1,"id":"x","function":{"name":"b","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#,
+            )],
+        );
+        assert_eq!(openai.len(), 2);
+        assert_eq!(openai[0], "x");
+        assert!(openai[1].starts_with(LOCAL_ID));
+        let gemini = ids(
+            Kind::Gemini,
+            &[(
+                "",
+                r#"{"candidates":[{"content":{"parts":[{"functionCall":{"id":"g","name":"a","args":{}}},{"functionCall":{"id":"g","name":"b","args":{}}}]}}]}"#,
+            )],
+        );
+        assert_eq!(gemini[0], "g");
+        assert_ne!(gemini[1], "g");
+        let anthropic = ids(
+            Kind::Anthropic,
+            &[
+                (
+                    "content_block_start",
+                    r#"{"index":0,"content_block":{"type":"tool_use","id":"","name":"a"}}"#,
+                ),
+                ("content_block_stop", r#"{"index":0}"#),
+            ],
+        );
+        assert!(anthropic[0].starts_with(LOCAL_ID));
     }
 
     #[test]
