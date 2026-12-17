@@ -50,6 +50,10 @@ pub struct Provider {
     pub base_url: String,
     #[serde(default)]
     pub model: String,
+    /// The user allowed plain HTTP to a host that is not a known local
+    /// address (an internal network on public ranges, e.g. 30.0.0.0/8).
+    #[serde(default)]
+    pub allow_http: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -196,8 +200,9 @@ fn build_client() -> Result<reqwest::Client, String> {
 }
 
 /// HTTPS everywhere; plain HTTP only to this device or the local network,
-/// so a key is never sent in clear text over the internet.
-pub fn validate_base_url(raw: &str) -> Result<(), String> {
+/// so a key is never sent in clear text over the internet, unless the user
+/// allowed HTTP for this provider (`allow_http`).
+pub fn validate_base_url(raw: &str, allow_http: bool) -> Result<(), String> {
     let url = reqwest::Url::parse(raw.trim()).map_err(|_| "the base URL is not a valid URL".to_string())?;
     if !url.username().is_empty() || url.password().is_some() {
         return Err("the base URL must not contain a user name or password".into());
@@ -210,14 +215,15 @@ pub fn validate_base_url(raw: &str) -> Result<(), String> {
         "https" => Ok(()),
         // Host names are resolved and checked again before each request (`check_plain_http`).
         "http" => match host_ip(host) {
-            Some(ip) if !is_local_ip(ip) => Err(PLAIN_HTTP_ERR.into()),
+            Some(ip) if !allow_http && !is_local_ip(ip) => Err(PLAIN_HTTP_ERR.into()),
             _ => Ok(()),
         },
         _ => Err("the base URL must start with https://".into()),
     }
 }
 
-const PLAIN_HTTP_ERR: &str = "use https, or http only for a server on this device or the local network";
+const PLAIN_HTTP_ERR: &str =
+    "use https, or http only for a server on this device or the local network (or allow http for this provider)";
 
 fn host_ip(host: &str) -> Option<IpAddr> {
     host.trim_start_matches('[').trim_end_matches(']').parse().ok()
@@ -239,10 +245,11 @@ fn is_local_ip(ip: IpAddr) -> bool {
 }
 
 /// Plain HTTP carries the key in clear text: allowed only when the host
-/// resolves to this device or the local network (Ollama on `gpu.local`, ...).
-async fn check_plain_http(base_url: &str) -> Result<(), String> {
+/// resolves to this device or the local network (Ollama on `gpu.local`, ...),
+/// or when the user allowed HTTP for this provider.
+async fn check_plain_http(base_url: &str, allow_http: bool) -> Result<(), String> {
     let url = reqwest::Url::parse(base_url.trim()).map_err(|_| "the base URL is not a valid URL".to_string())?;
-    if url.scheme() != "http" {
+    if url.scheme() != "http" || allow_http {
         return Ok(());
     }
     let host = url.host_str().unwrap_or_default().to_string();
@@ -285,7 +292,7 @@ fn validate_provider(p: &Provider) -> Result<(), String> {
     if p.id.trim().is_empty() || p.id.len() > 128 {
         return Err("invalid provider id".into());
     }
-    validate_base_url(&p.base_url)
+    validate_base_url(&p.base_url, p.allow_http)
 }
 
 async fn read_stored(state: &AppState, provider_id: &str) -> Result<Option<StoredKey>, String> {
@@ -392,6 +399,7 @@ pub async fn ai_key_set(
     provider_id: String,
     key: String,
     base_url: String,
+    allow_http: Option<bool>,
 ) -> Result<(), String> {
     let key = key.trim().to_string();
     if provider_id.trim().is_empty() {
@@ -403,7 +411,7 @@ pub async fn ai_key_set(
     if key.is_empty() {
         return ai_key_delete(state, provider_id).await;
     }
-    validate_base_url(&base_url)?;
+    validate_base_url(&base_url, allow_http.unwrap_or(false))?;
     let stored = StoredKey {
         key,
         origin: origin_of(&base_url)?,
@@ -442,7 +450,7 @@ pub async fn ai_key_has(state: State<'_, AppState>, provider_id: String, base_ur
 #[tauri::command]
 pub async fn ai_models(state: State<'_, AppState>, provider: Provider) -> Result<Vec<String>, String> {
     validate_provider(&provider)?;
-    check_plain_http(&provider.base_url).await?;
+    check_plain_http(&provider.base_url, provider.allow_http).await?;
     let key = require_key(&state, &provider).await?;
     let client = state.ai.client()?;
     let req = providers::models_request(&provider, key.as_deref());
@@ -502,7 +510,7 @@ pub async fn ai_chat(
     if size > MAX_INPUT_CHARS {
         return Err("the conversation is too long; start a new chat".into());
     }
-    check_plain_http(&provider.base_url).await?;
+    check_plain_http(&provider.base_url, provider.allow_http).await?;
     let key = require_key(&state, &provider).await?;
     let client = state.ai.client()?;
     let req = providers::chat_request(&provider, key.as_deref(), &system, &messages, &tools);
@@ -610,26 +618,36 @@ mod tests {
 
     #[test]
     fn base_url_rules() {
-        assert!(validate_base_url("https://api.openai.com/v1").is_ok());
-        assert!(validate_base_url("http://localhost:11434/v1").is_ok());
-        assert!(validate_base_url("http://127.0.0.1:1234/v1").is_ok());
-        assert!(validate_base_url("http://192.168.1.20:11434/v1").is_ok());
-        assert!(validate_base_url("http://[::1]:11434/v1").is_ok());
-        assert!(validate_base_url("http://100.101.1.2:11434/v1").is_ok());
-        assert!(validate_base_url("http://gpu.local:11434/v1").is_ok());
-        assert!(validate_base_url("http://[::ffff:8.8.8.8]/v1").is_err());
-        assert!(validate_base_url("http://8.8.8.8/v1").is_err());
-        assert!(validate_base_url("ftp://x/v1").is_err());
-        assert!(validate_base_url("https://user:pw@api.example.com").is_err());
-        assert!(validate_base_url("not a url").is_err());
+        let v = |u: &str| validate_base_url(u, false);
+        assert!(v("https://api.openai.com/v1").is_ok());
+        assert!(v("http://localhost:11434/v1").is_ok());
+        assert!(v("http://127.0.0.1:1234/v1").is_ok());
+        assert!(v("http://192.168.1.20:11434/v1").is_ok());
+        assert!(v("http://[::1]:11434/v1").is_ok());
+        assert!(v("http://100.101.1.2:11434/v1").is_ok());
+        assert!(v("http://gpu.local:11434/v1").is_ok());
+        assert!(v("http://[::ffff:8.8.8.8]/v1").is_err());
+        assert!(v("http://8.8.8.8/v1").is_err());
+        assert!(v("http://30.10.10.113:20128/v1").is_err());
+        assert!(v("ftp://x/v1").is_err());
+        assert!(v("https://user:pw@api.example.com").is_err());
+        assert!(v("not a url").is_err());
+    }
+
+    #[test]
+    fn allow_http_only_relaxes_the_scheme_rule() {
+        assert!(validate_base_url("http://30.10.10.113:20128/v1", true).is_ok());
+        assert!(validate_base_url("ftp://30.10.10.113/v1", true).is_err());
+        assert!(validate_base_url("http://user:pw@30.10.10.113/v1", true).is_err());
     }
 
     #[tokio::test]
     async fn plain_http_needs_a_local_address() {
-        assert!(check_plain_http("https://api.example.com/v1").await.is_ok());
-        assert!(check_plain_http("http://localhost:11434/v1").await.is_ok());
-        assert!(check_plain_http("http://10.0.0.5:11434/v1").await.is_ok());
-        assert!(check_plain_http("http://8.8.8.8/v1").await.is_err());
+        assert!(check_plain_http("https://api.example.com/v1", false).await.is_ok());
+        assert!(check_plain_http("http://localhost:11434/v1", false).await.is_ok());
+        assert!(check_plain_http("http://10.0.0.5:11434/v1", false).await.is_ok());
+        assert!(check_plain_http("http://8.8.8.8/v1", false).await.is_err());
+        assert!(check_plain_http("http://30.10.10.113:20128/v1", true).await.is_ok());
     }
 
     #[test]

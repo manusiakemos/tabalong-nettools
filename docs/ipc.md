@@ -118,7 +118,7 @@ invoke('sftp_cancel', { transferId }) -> void
 Opsional dan mati secara bawaan (`settings.aiEnabled`). Permintaan dikirim **dari Rust** (reqwest, rustls + ring, akar sertifikat Mozilla bawaan), bukan dari webview: kunci API tidak pernah sampai ke JavaScript, CSP tetap tertutup, dan server lokal lewat http (Ollama, LM Studio) tetap bisa dipakai di Android dan iOS. Tidak ada server NetTools di antaranya.
 
 ```
-invoke('ai_key_set', { providerId, key, baseUrl }) -> void   // key kosong = hapus; kunci terikat ke origin baseUrl
+invoke('ai_key_set', { providerId, key, baseUrl, allowHttp? }) -> void   // key kosong = hapus; kunci terikat ke origin baseUrl
 invoke('ai_key_delete', { providerId }) -> void
 invoke('ai_key_has', { providerId, baseUrl }) -> boolean     // true hanya bila kunci disimpan untuk origin yang sama
 invoke('ai_models', { provider }) -> string[]              // sekaligus uji koneksi
@@ -126,7 +126,7 @@ invoke('ai_chat', { provider, system, messages, tools?, onEvent: Channel<AiEvent
 invoke('ai_cancel', { requestId }) -> void
 ```
 
-`provider`: `{ id, kind: openai/anthropic/gemini, baseUrl, model }`. Profil lengkap (`AiProvider`, ditambah `label`) disimpan UI di pengaturan `aiProviders` (JSON); `aiActive` = id yang dipakai; `aiConsent` = id penyedia yang sudah disetujui pengguna untuk menerima data (diminta sekali per penyedia, dan diminta lagi bila host base URL berubah).
+`provider`: `{ id, kind: openai/anthropic/gemini, baseUrl, model, allowHttp }`. Profil lengkap (`AiProvider`, ditambah `label`) disimpan UI di pengaturan `aiProviders` (JSON); `aiActive` = id yang dipakai; `aiConsent` = id penyedia yang sudah disetujui pengguna untuk menerima data (diminta sekali per penyedia, dan diminta lagi bila host base URL berubah).
 `messages`: `{ role: user/assistant/tool, content, toolCalls?, toolCallId?, name? }[]`, paling banyak 400 pesan dan 400.000 karakter termasuk `system`. Backend menormalkan urutan: pesan assistant di awal dibuang, pesan kosong dilewati, dan pesan berurutan dengan peran sama digabung (Anthropic/Gemini menolak urutan lain).
 `AiEvent` (`type`): `delta { text }`, `toolCall { call }`, `done { stopReason }` (`cancelled` bila dibatalkan), `error { message }`. Tepat satu `done` atau `error` di akhir; `toolCall` selalu datang sebelum `done`.
 `tools`: `{ name, description, parameters (JSON Schema) }[]`, paling banyak 8. `ToolCall`: `{ id, name, arguments, signature? }`; `signature` (thought signature Gemini) harus dikirim balik apa adanya di `toolCalls` pesan assistant. Hasil tool dikirim sebagai pesan `{ role: tool, toolCallId, name, content }`. Backend memetakan ke format tiap penyedia: OpenAI `tool_calls`/`role: tool`, Anthropic blok `tool_use`/`tool_result`, Gemini `functionCall`/`functionResponse`.
@@ -138,7 +138,7 @@ invoke('ai_cancel', { requestId }) -> void
 | `gemini` | `POST {baseUrl}/models/{model}:streamGenerateContent?alt=sse`, `GET {baseUrl}/models` | `x-goog-api-key` (header, tidak di URL) |
 
 Aturan:
-- `baseUrl` wajib `https`; `http` hanya bila host (IP atau nama yang di-resolve tepat sebelum permintaan) adalah loopback, IP privat/link-local, atau 100.64.0.0/10 (Tailscale). URL dengan `user:pass@` ditolak. Redirect tidak diikuti. Jawaban 200 yang bukan `text/event-stream` dianggap galat.
+- `baseUrl` wajib `https`; `http` hanya bila host (IP atau nama yang di-resolve tepat sebelum permintaan) adalah loopback, IP privat/link-local, atau 100.64.0.0/10 (Tailscale), atau bila pengguna mencentang **Izinkan http ke alamat ini** (`allowHttp`) untuk server internal di rentang lain (mis. 30.0.0.0/8). Opsi itu hanya melonggarkan aturan skema: kunci tetap terikat ke origin `http://host:port` tempat ia disimpan. URL dengan `user:pass@` ditolak. Redirect tidak diikuti. Jawaban 200 yang bukan `text/event-stream` dianggap galat.
 - Kunci API disimpan di keychain OS di bawah layanan `id.go.tabalongkab.nettools.ai`, akun = `providerId`, nilai = JSON `{ key, origin }`. Kunci hanya dikirim ke origin tempat ia dimasukkan; bila `baseUrl` berubah, permintaan ditolak sampai kunci dimasukkan lagi (UI menghapus kunci lama saat host berubah). Tanpa keychain (Linux), kunci hanya di memori sampai aplikasi ditutup. Kunci disensor (`***`) dari setiap pesan galat.
 - Batas waktu: sambung 15 detik, jeda antar-baca 120 detik; jawaban dipotong di 400.000 karakter.
 - Riwayat obrolan hanya di memori (tidak ditulis ke SQLite) dan hilang saat sesi SSH berakhir atau aplikasi ditutup.

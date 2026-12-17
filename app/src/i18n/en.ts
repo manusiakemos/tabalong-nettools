@@ -593,6 +593,10 @@ const en: typeof id = {
     baseUrl: 'Base URL',
     baseUrlHint: 'Must be https. http only for a server on this device or the local network (e.g. Ollama).',
     baseUrlInvalid: 'The base URL must start with http:// or https://',
+    allowHttp: 'Allow http to this address',
+    allowHttpHint:
+      'For a server on an internal network whose address is not a private IP (e.g. 30.x.x.x). The API key and the conversation are sent unencrypted, so use this only on a network you trust.',
+    allowHttpRequired: 'This address is not a local IP. Use https, or tick "Allow http to this address" if the server is on an internal network.',
     apiKey: 'API key',
     apiKeyOptional: 'API key (optional)',
     keyHint: 'Stored in the system keychain.',

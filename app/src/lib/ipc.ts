@@ -615,6 +615,8 @@ export interface AiProvider {
   kind: AiKind
   baseUrl: string
   model: string
+  /** plain http to a host that is not a known local address, allowed by the user */
+  allowHttp?: boolean
 }
 
 /** A tool call from the model; `signature` must be sent back unchanged (Gemini). */
@@ -649,11 +651,17 @@ export type AiEvent =
   | { type: 'done'; stopReason: string | null }
   | { type: 'error'; message: string }
 
-const providerArg = (p: AiProvider) => ({ id: p.id, kind: p.kind, baseUrl: p.baseUrl, model: p.model })
+const providerArg = (p: AiProvider) => ({
+  id: p.id,
+  kind: p.kind,
+  baseUrl: p.baseUrl,
+  model: p.model,
+  allowHttp: p.allowHttp === true,
+})
 
 /** The key is bound to the origin of `baseUrl`; it is never sent anywhere else. */
-export function aiKeySet(providerId: string, key: string, baseUrl: string): Promise<void> {
-  return invoke<void>('ai_key_set', { providerId, key, baseUrl })
+export function aiKeySet(providerId: string, key: string, baseUrl: string, allowHttp = false): Promise<void> {
+  return invoke<void>('ai_key_set', { providerId, key, baseUrl, allowHttp })
 }
 
 export function aiKeyDelete(providerId: string): Promise<void> {

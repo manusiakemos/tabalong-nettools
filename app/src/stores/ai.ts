@@ -17,6 +17,7 @@ import {
   type AiToolCall,
   type AiToolSpec,
 } from '@/lib/ipc'
+import { isIpv4, parseIpv6 } from '@/lib/net'
 import { useSettingsStore } from './settings'
 import { useUiStore } from './ui'
 
@@ -61,6 +62,50 @@ export function originOf(url: string): string {
   } catch {
     return url
   }
+}
+
+function isLocalIpv4([a, b]: number[]): boolean {
+  return (
+    a === 127 ||
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 169 && b === 254) ||
+    (a === 100 && b >= 64 && b <= 127)
+  )
+}
+
+/**
+ * How the backend treats the host of an http:// base URL (null for other
+ * schemes): 'local' (loopback, private, link-local, 100.64/10) needs nothing,
+ * 'remote' IP literals need `allowHttp`, and 'name' hosts are resolved by the
+ * backend before each request, so they may need it.
+ */
+export function plainHttpHost(url: string): 'local' | 'remote' | 'name' | null {
+  let u: URL
+  try {
+    u = new URL(url.trim())
+  } catch {
+    return null
+  }
+  if (u.protocol !== 'http:') return null
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (host === 'localhost' || host.endsWith('.localhost')) return 'local'
+  if (isIpv4(host)) return isLocalIpv4(host.split('.').map(Number)) ? 'local' : 'remote'
+  const w = parseIpv6(host)
+  if (!w) return 'name'
+  if (w.slice(0, 5).every((x) => x === 0) && w[5] === 0xffff) {
+    return isLocalIpv4([w[6] >> 8, w[6] & 0xff]) ? 'local' : 'remote'
+  }
+  const loopback = w.slice(0, 7).every((x) => x === 0) && w[7] === 1
+  const local = loopback || (w[0] & 0xfe00) === 0xfc00 || (w[0] & 0xffc0) === 0xfe80
+  return local ? 'local' : 'remote'
+}
+
+/** The "allow http" choice only means something for a non-local http:// host. */
+export function allowHttpApplies(url: string): boolean {
+  const h = plainHttpHost(url)
+  return h === 'remote' || h === 'name'
 }
 
 export function hostOf(url: string): string {
@@ -111,9 +156,10 @@ export const useAiStore = defineStore('ai', () => {
       baseUrl: p.baseUrl.trim().replace(/\/+$/, ''),
       model: p.model.trim(),
     }
+    profile.allowHttp = p.allowHttp === true && allowHttpApplies(profile.baseUrl)
     const old = providers.value.find((x) => x.id === profile.id)
     if (key !== undefined) {
-      await aiKeySet(profile.id, key, profile.baseUrl)
+      await aiKeySet(profile.id, key, profile.baseUrl, profile.allowHttp)
       hasKey.value = { ...hasKey.value, [profile.id]: key.trim().length > 0 }
     } else if (old && originOf(old.baseUrl) !== originOf(profile.baseUrl)) {
       // The backend would refuse the old key for the new address anyway: drop it.

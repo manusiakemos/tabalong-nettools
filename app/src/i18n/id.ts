@@ -591,6 +591,10 @@ export default {
     baseUrl: 'Base URL',
     baseUrlHint: 'Wajib https. http hanya untuk server di perangkat ini atau jaringan lokal (mis. Ollama).',
     baseUrlInvalid: 'Base URL harus diawali http:// atau https://',
+    allowHttp: 'Izinkan http ke alamat ini',
+    allowHttpHint:
+      'Untuk server di jaringan internal yang alamatnya bukan IP privat (mis. 30.x.x.x). Kunci API dan percakapan dikirim tanpa enkripsi, jadi pakai hanya di jaringan yang Anda percayai.',
+    allowHttpRequired: 'Alamat ini bukan IP lokal. Pakai https, atau centang "Izinkan http ke alamat ini" bila server ada di jaringan internal.',
     apiKey: 'Kunci API',
     apiKeyOptional: 'Kunci API (opsional)',
     keyHint: 'Disimpan di keychain sistem.',

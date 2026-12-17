@@ -609,6 +609,7 @@ mod tests {
             kind,
             base_url: base_url.into(),
             model: model.into(),
+            allow_http: false,
         }
     }
 
