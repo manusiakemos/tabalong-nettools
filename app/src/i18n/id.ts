@@ -649,10 +649,12 @@ export default {
       failed: '{n} gagal',
       skipped: '{n} dilewati',
       localOnly: 'data lokal',
+      credWarn: 'Kredensial tersimpan "{cred}" (password atau kunci) akan dipakai untuk login ke {login}. Pastikan host ini milik Anda.',
       target: {
         queued: 'Menunggu giliran',
         noCredential: 'Belum ada kredensial SSH',
-        timedOut: 'Melewati batas waktu ({time})',
+        timedOut: 'Melewati batas waktu ({time}), dihentikan',
+        noExit: 'Koneksi tertutup tanpa status keluar',
       },
     },
     insert: 'Sisipkan',

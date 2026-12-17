@@ -8,10 +8,25 @@
  * for the user's approval (one approval per batch). Commands log in with each
  * server's saved SSH credential (`server_exec`): the model never sees a
  * password or key, and cannot create one.
+ *
+ * A call is resolved from its own arguments against fresh data right before
+ * it is approved and run (never looked up by call id, which the provider
+ * chooses), so the card the user approves is what runs. `server_exec`
+ * refuses a server whose login changed after the approval.
  */
 import { ref, type Ref } from 'vue'
 import { i18n } from '@/i18n'
-import { isReadOnly, isRisky, tail, type AiAgent, type AiAgentIo, type AiTargetRun, type AiToolRun } from './ai'
+import {
+  HIDDEN_CHARS_ERROR,
+  hasHiddenChars,
+  isReadOnly,
+  isRisky,
+  tail,
+  type AiAgent,
+  type AiAgentIo,
+  type AiTargetRun,
+  type AiToolRun,
+} from './ai'
 import { errorMessage, stripAnsi } from './format'
 import {
   serverExec,
@@ -42,7 +57,8 @@ const RESULT_BUDGET = 12_000
 /** lines of list_servers output */
 const MAX_LIST = 200
 const DEFAULT_AUTO_TIMEOUT_SEC = 30
-const DEFAULT_APPROVED_TIMEOUT_SEC = 600
+/** package upgrades (kernel, initramfs) can take long; a stopped dpkg leaves work half done */
+const DEFAULT_APPROVED_TIMEOUT_SEC = 1800
 const MAX_TIMEOUT_SEC = 3600
 
 const SERVER_FIELDS = {
@@ -104,9 +120,9 @@ const SPECS: AiToolSpec[] = [
     description:
       'Run one shell command over SSH on one or more saved servers and get exit code, stdout and stderr per server. ' +
       'Choose servers with `servers` (ids or names), `group`, `tag`, or `all`; when several are given a server must match all of them. ' +
-      `Each server logs in with its saved SSH user and credential, runs the command without a TTY in a fresh non-interactive shell, ` +
-      `and disconnects; up to ${CONCURRENCY} servers run at the same time, at most ${MAX_TARGETS} per call. Servers without a saved ` +
-      "credential are skipped. Read-only commands run immediately; anything else waits for the user's approval of the whole batch.",
+      `Each server logs in with its saved SSH user and credential, runs the command without a TTY in a fresh non-interactive shell ` +
+      `with stdin closed, and disconnects; up to ${CONCURRENCY} servers run at the same time, at most ${MAX_TARGETS} per call. Servers ` +
+      "without a saved credential are skipped. Read-only commands run immediately; anything else waits for the user's approval of the whole batch.",
     parameters: {
       type: 'object',
       properties: {
@@ -118,7 +134,7 @@ const SPECS: AiToolSpec[] = [
         all: { type: 'boolean', description: 'Every saved server.' },
         timeoutSec: {
           type: 'integer',
-          description: `Seconds before the command is stopped on a server (default ${DEFAULT_AUTO_TIMEOUT_SEC} for read-only, ${DEFAULT_APPROVED_TIMEOUT_SEC} otherwise, max ${MAX_TIMEOUT_SEC}).`,
+          description: `Seconds before the command is killed on a server (default ${DEFAULT_AUTO_TIMEOUT_SEC} for read-only, ${DEFAULT_APPROVED_TIMEOUT_SEC} otherwise, max ${MAX_TIMEOUT_SEC}).`,
         },
       },
       required: ['command'],
@@ -146,6 +162,11 @@ function int(v: unknown): number | undefined {
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** The command as it will run: CRLF becomes LF, outer space trimmed. */
+function commandOf(args: Record<string, unknown>): string {
+  return typeof args.command === 'string' ? args.command.replace(/\r\n?/g, '\n').trim() : ''
+}
 
 /** Finds a server by id, then exact name, then host (case-insensitive). */
 export function findServer(list: Server[], ref: string): Server | 'ambiguous' | null {
@@ -194,12 +215,18 @@ function findCredential(list: SshCredential[], ref: string): SshCredential | nul
   return list.find((c) => c.id === ref) ?? list.find((c) => same(c.label, ref)) ?? null
 }
 
+/** `user@host:port` a server logs in as, or null without a usable credential. */
+function loginOf(s: Pick<Server, 'host' | 'port' | 'sshUser' | 'sshCredentialId'>, creds: SshCredential[]) {
+  const cred = s.sshCredentialId ? creds.find((c) => c.id === s.sshCredentialId) : undefined
+  if (!cred) return null
+  const user = s.sshUser?.trim() || null
+  return { cred, user, text: `${user ?? cred.username}@${s.host}:${s.port ?? 22}` }
+}
+
 /** One server as a line for the model. */
 function serverLine(s: Server, creds: SshCredential[]): string {
-  const cred = s.sshCredentialId ? creds.find((c) => c.id === s.sshCredentialId) : undefined
-  const ssh = cred
-    ? `${s.sshUser || cred.username}@${s.host}:${s.port ?? 22} (credential "${cred.label}")`
-    : 'not set up (no saved credential)'
+  const login = loginOf(s, creds)
+  const ssh = login ? `${login.text} (credential "${login.cred.label}")` : 'not set up (no saved credential)'
   const parts = [`id: ${s.id}`, `name: ${s.name}`, `host: ${s.host}`]
   if (s.port) parts.push(`port: ${s.port}`)
   parts.push(`group: ${s.group || '-'}`)
@@ -209,13 +236,23 @@ function serverLine(s: Server, creds: SshCredential[]): string {
   return `- ${parts.join(' | ')}`
 }
 
+/** A finished command that did not report success (no exit status counts as failed). */
+export function execFailed(o: ExecOutput): boolean {
+  return o.timedOut || o.exitCode !== 0
+}
+
 /** What one server printed, for the model; `max` characters per stream, the end kept. */
 function execText(o: ExecOutput, max: number): string {
   const lines: string[] = []
-  if (o.timedOut) lines.push('status: timed out and stopped; the command may have been cut off. Use a larger timeoutSec.')
-  else if (o.cancelled) lines.push('status: stopped by the user')
+  if (o.timedOut) {
+    lines.push(
+      'status: timed out and killed; it may have stopped halfway. After a package command, check with dpkg --audit ' +
+        'and repair with dpkg --configure -a. Use a larger timeoutSec.',
+    )
+  } else if (o.cancelled) lines.push('status: stopped by the user (killed); a package command may have stopped halfway')
   else if (o.exitCode !== null) lines.push(`exit_code: ${o.exitCode}`)
   else if (o.signal) lines.push(`signal: ${o.signal}`)
+  else lines.push('status: the connection closed without an exit status; whether it succeeded is unknown')
   const out = tail(stripAnsi(o.stdout), max)
   const err = tail(stripAnsi(o.stderr), max)
   if (out.text.trim()) lines.push(`stdout${out.cut || o.truncated ? ' (end only)' : ''}:\n${out.text.trimEnd()}`)
@@ -226,7 +263,7 @@ function execText(o: ExecOutput, max: number): string {
 
 export function runResultText(command: string, targets: AiTargetRun[]): string {
   const count = (st: AiTargetRun['status']) => targets.filter((x) => x.status === st).length
-  const failed = targets.filter((x) => x.status === 'error' || (x.status === 'done' && x.output && (x.output.timedOut || x.output.exitCode !== 0))).length
+  const failed = targets.filter((x) => x.status === 'error' || (x.status === 'done' && x.output && execFailed(x.output))).length
   const ran = targets.filter((x) => x.output).length
   const max = Math.max(600, Math.floor(RESULT_BUDGET / Math.max(1, ran) / 2))
   const lines = [
@@ -234,7 +271,7 @@ export function runResultText(command: string, targets: AiTargetRun[]): string {
     `servers: ${targets.length} (finished ${count('done')}, failed ${failed}, skipped ${count('skipped')}, stopped ${count('cancelled') + count('queued')})`,
   ]
   for (const x of targets) {
-    lines.push('', `## ${x.name} (${x.host})`)
+    lines.push('', `## ${x.name} (${x.login ?? x.host})`)
     if (x.status === 'skipped') lines.push('skipped: no saved SSH credential; the user must choose one in My Server List')
     else if (x.status === 'error') lines.push(`error: ${x.error ?? 'unknown error'}`)
     else if (x.output) lines.push(execText(x.output, max))
@@ -243,15 +280,15 @@ export function runResultText(command: string, targets: AiTargetRun[]): string {
   return lines.join('\n')
 }
 
-// ---------- plans: what a call will do, decided when its card is built ----------
+// ---------- resolving a call ----------
 
-type Plan =
-  | { kind: 'error'; message: string }
+/** What a call does, resolved against the current server list. */
+type Resolved =
   | { kind: 'list'; group?: string; query?: string }
   | { kind: 'add'; server: Server }
   | { kind: 'update'; id: string; patch: Partial<Server> }
   | { kind: 'remove'; id: string }
-  | { kind: 'run'; command: string; timeoutMs: number }
+  | { kind: 'run'; command: string; timeoutMs: number; auto: boolean }
 
 const FIELD_LABEL: Record<string, string> = {
   name: 'servers.name',
@@ -265,17 +302,17 @@ const FIELD_LABEL: Record<string, string> = {
 }
 
 /** The fields a call sets; `clear` lets '' and port 0 remove a value (update). */
-function serverPatch(args: Record<string, unknown>, creds: SshCredential[], clear: boolean): Partial<Server> | string {
+function serverPatch(args: Record<string, unknown>, creds: SshCredential[], clear: boolean): Partial<Server> {
   const patch: Partial<Server> = {}
   for (const key of ['name', 'host', 'group', 'notes', 'sshUser'] as const) {
     const v = str(args[key])
     if (v === undefined) continue
-    if (!v && (key === 'name' || key === 'host')) return `${key} cannot be empty`
+    if (!v && (key === 'name' || key === 'host')) throw new Error(`${key} cannot be empty`)
     if (v || clear) patch[key] = v
   }
-  const port = int(args.port)
   if (args.port !== undefined && args.port !== null) {
-    if (port === undefined || port < 0 || port > 65535 || (port === 0 && !clear)) return 'port must be 1-65535'
+    const port = int(args.port)
+    if (port === undefined || port < 0 || port > 65535 || (port === 0 && !clear)) throw new Error('port must be 1-65535')
     patch.port = port === 0 ? null : port
   }
   const tags = strList(args.tags)
@@ -288,7 +325,7 @@ function serverPatch(args: Record<string, unknown>, creds: SshCredential[], clea
       const cred = findCredential(creds, credRef)
       if (!cred) {
         const labels = creds.map((c) => `"${c.label}"`).join(', ')
-        return `no saved SSH credential "${credRef}". Saved: ${labels || '(none; the user saves one in the SSH tool)'}`
+        throw new Error(`no saved SSH credential "${credRef}". Saved: ${labels || '(none; the user saves one in the SSH tool)'}`)
       }
       patch.sshCredentialId = cred.id
     }
@@ -308,10 +345,113 @@ function fieldsOf(patch: Partial<Server>, creds: SshCredential[], before?: Serve
     .filter(([key]) => key in FIELD_LABEL)
     .map(([key, v]) => ({
       label: t(FIELD_LABEL[key]),
-      value: before
-        ? `${fieldValue(key, before[key as keyof Server], creds)} → ${fieldValue(key, v, creds)}`
-        : fieldValue(key, v, creds),
+      value: before ? `${fieldValue(key, before[key as keyof Server], creds)} → ${fieldValue(key, v, creds)}` : fieldValue(key, v, creds),
     }))
+}
+
+/** '' and null both mean "not set". */
+const norm = (v: unknown) => JSON.stringify(v === '' || v === undefined ? null : v)
+
+/**
+ * Fills the card of a call from the current server list and saved
+ * credentials, and returns what it will do. Throws a message for the model
+ * when the call cannot run as given.
+ */
+function resolve(run: AiToolRun, list: Server[], creds: SshCredential[]): Resolved {
+  const args = run.call.arguments ?? {}
+  run.reason = str(args.reason) ?? ''
+  run.warning = undefined
+  run.danger = false
+  run.fields = undefined
+  run.targets = undefined
+  switch (run.call.name) {
+    case LIST_SERVERS: {
+      const group = str(args.group) || undefined
+      const query = str(args.query) || undefined
+      run.title = t('ai.devops.listTitle')
+      run.auto = true
+      run.fields = [group && { label: t('servers.group'), value: group }, query && { label: t('common.search'), value: query }].filter(
+        (f): f is { label: string; value: string } => !!f,
+      )
+      return { kind: 'list', group, query }
+    }
+    case ADD_SERVER: {
+      run.title = t('ai.devops.addTitle')
+      run.approveLabel = t('common.save')
+      const patch = serverPatch(args, creds, false)
+      if (!patch.name || !patch.host) throw new Error('name and host are required')
+      const dup = list.find((s) => same(s.name, patch.name!) && same(s.host, patch.host!))
+      if (dup) throw new Error(`a server named "${dup.name}" with host ${dup.host} already exists (id ${dup.id}); use update_server`)
+      const server: Server = { ...emptyServer(), ...patch }
+      run.fields = fieldsOf(patch, creds)
+      const login = loginOf(server, creds)
+      if (login) run.warning = t('ai.devops.credWarn', { cred: login.cred.label, login: login.text })
+      return { kind: 'add', server }
+    }
+    case UPDATE_SERVER:
+    case REMOVE_SERVER: {
+      const remove = run.call.name === REMOVE_SERVER
+      run.title = remove ? t('ai.devops.removeTitle') : t('ai.devops.updateTitle')
+      run.approveLabel = remove ? t('common.delete') : t('common.save')
+      run.danger = remove
+      const ref = str(args.server) ?? ''
+      const found = ref ? findServer(list, ref) : null
+      if (found === 'ambiguous') throw new Error(`several servers match "${ref}"; use the id from list_servers`)
+      if (!found) throw new Error(`no saved server "${ref}"; call list_servers to see the ids`)
+      if (remove) {
+        run.fields = [
+          { label: t('servers.name'), value: found.name },
+          { label: t('servers.host'), value: found.host },
+        ]
+        return { kind: 'remove', id: found.id }
+      }
+      const patch = serverPatch(args, creds, true)
+      const changed = Object.fromEntries(
+        Object.entries(patch).filter(([k, v]) => norm(found[k as keyof Server]) !== norm(v)),
+      ) as Partial<Server>
+      if (!Object.keys(changed).length) throw new Error('nothing to change: the server already has these values')
+      run.fields = [{ label: t('servers.name'), value: found.name }, ...fieldsOf(changed, creds, found)]
+      // A saved password or key goes wherever the server's login points: a
+      // new host, port, user or credential is called out on the card.
+      const after = loginOf({ ...found, ...changed }, creds)
+      const before = loginOf(found, creds)
+      if (after && (!before || before.text !== after.text || before.cred.id !== after.cred.id)) {
+        run.danger = true
+        run.warning = t('ai.devops.credWarn', { cred: after.cred.label, login: after.text })
+      }
+      return { kind: 'update', id: found.id, patch: changed }
+    }
+    case RUN_ON_SERVERS: {
+      const command = commandOf(args)
+      run.command = command
+      run.approveLabel = t('ai.tool.run')
+      run.title = t('ai.devops.runTitle', { n: 0 })
+      if (!command) throw new Error('the command argument is missing')
+      if (hasHiddenChars(command)) throw new Error(HIDDEN_CHARS_ERROR)
+      const auto = isReadOnly(command) && !isRisky(command)
+      run.auto = auto
+      run.danger = isRisky(command)
+      const picked = pickTargets(list, args)
+      if (picked.error) throw new Error(picked.error)
+      run.title = t('ai.devops.runTitle', { n: picked.servers.length })
+      run.targets = picked.servers.map((s): AiTargetRun => {
+        const login = loginOf(s, creds)
+        const base = { serverId: s.id, name: s.name, host: s.host }
+        if (!login) return { ...base, status: 'skipped' }
+        return {
+          ...base,
+          login: login.text,
+          expected: { host: s.host, port: s.port ?? null, sshUser: login.user, credentialId: login.cred.id },
+          status: 'queued',
+        }
+      })
+      const sec = Math.min(MAX_TIMEOUT_SEC, Math.max(5, int(args.timeoutSec) ?? (auto ? DEFAULT_AUTO_TIMEOUT_SEC : DEFAULT_APPROVED_TIMEOUT_SEC)))
+      return { kind: 'run', command, timeoutMs: sec * 1000, auto }
+    }
+    default:
+      run.title = run.call.name
+      throw new Error(`unknown tool ${run.call.name}`)
+  }
 }
 
 // ---------- the agent ----------
@@ -319,15 +459,17 @@ function fieldsOf(patch: Partial<Server>, creds: SshCredential[], before?: Serve
 export interface DevopsAgent extends AiAgent {
   /** host key question shown to the user (one at a time) */
   hostKey: Ref<HostKeyPrompt | null>
-  replyHostKey: (accept: boolean, remember: boolean) => Promise<void>
+  /** `fingerprint`: the key the dialog showed; an answer about another key is ignored */
+  replyHostKey: (accept: boolean, remember: boolean, fingerprint?: string) => Promise<void>
 }
 
 export function createDevopsAgent(): DevopsAgent {
   const servers = useServersStore()
   const ssh = useSshStore()
-  const plans = new Map<string, Plan>()
   /** exec ids running now */
   const running = new Set<string>()
+  /** exec ids stopped by the user: late host key questions from them are dropped */
+  const stopped = new Set<string>()
   const hostKey = ref<HostKeyPrompt | null>(null)
   const hostKeyQueue: { execId: string; prompt: HostKeyPrompt }[] = []
   let shown: { execId: string; prompt: HostKeyPrompt } | null = null
@@ -339,6 +481,8 @@ export function createDevopsAgent(): DevopsAgent {
   }
 
   function askHostKey(execId: string, prompt: HostKeyPrompt) {
+    // channel messages can arrive after the command returned or was stopped
+    if (!running.has(execId) || stopped.has(execId)) return
     hostKeyQueue.push({ execId, prompt })
     showNextHostKey()
   }
@@ -353,118 +497,35 @@ export function createDevopsAgent(): DevopsAgent {
     }
   }
 
-  async function replyHostKey(accept: boolean, remember: boolean) {
+  async function replyHostKey(accept: boolean, remember: boolean, fingerprint?: string) {
     const answered = shown
+    // the dialog already moved on to another key: that one still needs an answer
+    if (!answered || (fingerprint && fingerprint !== answered.prompt.fingerprint)) return
     shown = null
     hostKey.value = null
-    if (answered) {
-      // Answer exactly the key that was shown; the backend rejects any other.
-      await sshHostkeyReply(answered.execId, answered.prompt.fingerprint, accept, remember).catch(() => {})
-    }
+    // Answer exactly the key that was shown; the backend rejects any other.
+    await sshHostkeyReply(answered.execId, answered.prompt.fingerprint, accept, remember).catch(() => {})
     showNextHostKey()
   }
 
+  /** The card while the answer still streams, from the data at hand (may change before it runs). */
   function describe(call: AiToolCall): AiToolRun {
-    const args = call.arguments ?? {}
-    const run: AiToolRun = { call, command: '', reason: str(args.reason) ?? '', auto: false, status: 'queued', title: call.name }
-    const fail = (message: string) => {
-      plans.set(call.id, { kind: 'error', message })
-      return run
+    const run: AiToolRun = { call, command: '', reason: '', auto: false, status: 'queued', title: call.name }
+    try {
+      resolve(run, servers.list, ssh.credentials)
+    } catch {
+      // checked again, with fresh data, when it runs
     }
-    const creds = ssh.credentials
-    switch (call.name) {
-      case LIST_SERVERS: {
-        const group = str(args.group) || undefined
-        const query = str(args.query) || undefined
-        run.title = t('ai.devops.listTitle')
-        run.auto = true
-        run.fields = [group && { label: t('servers.group'), value: group }, query && { label: t('common.search'), value: query }].filter(
-          (f): f is { label: string; value: string } => !!f,
-        )
-        plans.set(call.id, { kind: 'list', group, query })
-        return run
-      }
-      case ADD_SERVER: {
-        run.title = t('ai.devops.addTitle')
-        run.approveLabel = t('common.save')
-        const patch = serverPatch(args, creds, false)
-        if (typeof patch === 'string') return fail(patch)
-        if (!patch.name || !patch.host) return fail('name and host are required')
-        const dup = servers.list.find((s) => same(s.name, patch.name!) && same(s.host, patch.host!))
-        if (dup) return fail(`a server named "${dup.name}" with host ${dup.host} already exists (id ${dup.id}); use update_server`)
-        const server: Server = { ...emptyServer(), ...patch }
-        run.fields = fieldsOf(patch, creds)
-        plans.set(call.id, { kind: 'add', server })
-        return run
-      }
-      case UPDATE_SERVER:
-      case REMOVE_SERVER: {
-        const remove = call.name === REMOVE_SERVER
-        run.title = remove ? t('ai.devops.removeTitle') : t('ai.devops.updateTitle')
-        run.approveLabel = remove ? t('common.delete') : t('common.save')
-        run.danger = remove
-        const ref = str(args.server) ?? ''
-        const found = ref ? findServer(servers.list, ref) : null
-        if (found === 'ambiguous') return fail(`several servers match "${ref}"; use the id from list_servers`)
-        if (!found) return fail(`no saved server "${ref}"; call list_servers to see the ids`)
-        if (remove) {
-          run.fields = [
-            { label: t('servers.name'), value: found.name },
-            { label: t('servers.host'), value: found.host },
-          ]
-          plans.set(call.id, { kind: 'remove', id: found.id })
-          return run
-        }
-        const patch = serverPatch(args, creds, true)
-        if (typeof patch === 'string') return fail(patch)
-        // '' and null both mean "not set"
-        const norm = (v: unknown) => JSON.stringify(v === '' || v === undefined ? null : v)
-        const changed = Object.fromEntries(
-          Object.entries(patch).filter(([k, v]) => norm(found[k as keyof Server]) !== norm(v)),
-        ) as Partial<Server>
-        if (!Object.keys(changed).length) return fail('nothing to change: the server already has these values')
-        run.fields = [{ label: t('servers.name'), value: found.name }, ...fieldsOf(changed, creds, found)]
-        plans.set(call.id, { kind: 'update', id: found.id, patch: changed })
-        return run
-      }
-      case RUN_ON_SERVERS: {
-        const command = typeof args.command === 'string' ? args.command.trim() : ''
-        run.command = command
-        run.approveLabel = t('ai.tool.run')
-        if (!command) {
-          run.title = t('ai.devops.runTitle', { n: 0 })
-          return fail('the command argument is missing')
-        }
-        const picked = pickTargets(servers.list, args)
-        run.title = t('ai.devops.runTitle', { n: picked.servers.length })
-        if (picked.error) return fail(picked.error)
-        run.auto = isReadOnly(command) && !isRisky(command)
-        run.danger = isRisky(command)
-        run.targets = picked.servers.map((s) => ({
-          serverId: s.id,
-          name: s.name,
-          host: s.host,
-          status: s.sshCredentialId ? 'queued' : 'skipped',
-        }))
-        const timeoutSec = int(args.timeoutSec)
-        const sec = Math.min(MAX_TIMEOUT_SEC, Math.max(5, timeoutSec ?? (run.auto ? DEFAULT_AUTO_TIMEOUT_SEC : DEFAULT_APPROVED_TIMEOUT_SEC)))
-        plans.set(call.id, { kind: 'run', command, timeoutMs: sec * 1000 })
-        return run
-      }
-      default:
-        return fail(`unknown tool ${call.name}`)
-    }
+    return run
   }
 
-  async function listServers(plan: Extract<Plan, { kind: 'list' }>): Promise<{ text: string; count: number }> {
-    await Promise.all([servers.load(), ssh.loadCredentials()])
-    if (servers.error) throw new Error(servers.error)
+  async function listServers(r: Extract<Resolved, { kind: 'list' }>): Promise<{ text: string; count: number }> {
     const creds = ssh.credentials
     const all = servers.list
     let list = all
-    if (plan.group) list = list.filter((s) => same(s.group, plan.group!))
-    if (plan.query) {
-      const q = plan.query.toLowerCase()
+    if (r.group) list = list.filter((s) => same(s.group, r.group!))
+    if (r.query) {
+      const q = r.query.toLowerCase()
       list = list.filter((s) => [s.name, s.host, s.notes, ...s.tags].some((x) => x.toLowerCase().includes(q)))
     }
     const groups = new Map<string, number>()
@@ -479,9 +540,9 @@ export function createDevopsAgent(): DevopsAgent {
     return { text: lines.join('\n'), count: list.length }
   }
 
-  async function runTargets(run: AiToolRun, plan: Extract<Plan, { kind: 'run' }>, io: AiAgentIo) {
+  async function runTargets(run: AiToolRun, r: Extract<Resolved, { kind: 'run' }>, io: AiAgentIo) {
     // `run` is the chat's reactive copy: change targets through it so the card updates.
-    const queue = (run.targets ?? []).filter((x) => x.status === 'queued')
+    const queue = (run.targets ?? []).filter((x) => x.status === 'queued' && x.expected)
     let next = 0
     const worker = async () => {
       while (next < queue.length) {
@@ -495,13 +556,16 @@ export function createDevopsAgent(): DevopsAgent {
         const execId = crypto.randomUUID()
         running.add(execId)
         try {
-          target.output = await serverExec(target.serverId, execId, plan.command, plan.timeoutMs, (p) => askHostKey(execId, p))
+          target.output = await serverExec(target.serverId, execId, r.command, { ...target.expected! }, r.timeoutMs, (p) =>
+            askHostKey(execId, p),
+          )
           target.status = target.output.cancelled ? 'cancelled' : 'done'
         } catch (e) {
           target.status = 'error'
           target.error = errorMessage(e)
         } finally {
           running.delete(execId)
+          stopped.delete(execId)
           dropHostKey(execId)
           io.changed()
         }
@@ -511,64 +575,71 @@ export function createDevopsAgent(): DevopsAgent {
   }
 
   async function execute(run: AiToolRun, io: AiAgentIo) {
-    const plan = plans.get(run.call.id)
-    plans.delete(run.call.id)
-    if (!plan || plan.kind === 'error') {
+    const fail = (message: string) => {
       run.status = 'error'
-      run.error = plan?.kind === 'error' ? plan.message : 'unknown tool call'
-      run.result = `Error: ${run.error}`
+      run.error = message
+      run.result = `Error: ${message}`
+    }
+    let r: Resolved
+    try {
+      await Promise.all([servers.load(), ssh.loadCredentials()])
+      if (servers.error) throw new Error(servers.error)
+      r = resolve(run, servers.list, ssh.credentials)
+    } catch (e) {
+      fail(errorMessage(e))
       return
     }
-    if (plan.kind === 'run' && !(run.targets ?? []).some((x) => x.status === 'queued')) {
-      run.status = 'error'
-      run.error = t('ai.devops.noneReachable')
-      run.result = `Not run: none of the chosen servers has a saved SSH credential.\n\n${runResultText(plan.command, run.targets ?? [])}`
+    if (r.kind === 'run' && !(run.targets ?? []).some((x) => x.status === 'queued')) {
+      fail(t('ai.devops.noneReachable'))
+      run.result = `Not run: none of the chosen servers has a saved SSH credential.\n\n${runResultText(r.command, run.targets ?? [])}`
       return
     }
-    if (!run.auto && !(await io.approve())) return
+    const auto = r.kind === 'list' || (r.kind === 'run' && r.auto)
+    if (!auto && !(await io.approve())) return
     run.status = 'running'
     io.changed()
     try {
-      switch (plan.kind) {
+      switch (r.kind) {
         case 'list': {
-          const { text, count } = await listServers(plan)
+          const { text, count } = await listServers(r)
           run.result = text
           run.fields = [...(run.fields ?? []), { label: t('ai.devops.found'), value: String(count) }]
           break
         }
         case 'add': {
-          const saved = await servers.save(plan.server)
+          const saved = await servers.save(r.server)
           run.result = `Added: ${serverLine(saved, ssh.credentials).slice(2)}`
           break
         }
         case 'update': {
-          // fresh copy: the list may have changed since the card was built
+          // fresh copy: the list may have changed while the card waited
           await servers.load()
-          const current = servers.list.find((s) => s.id === plan.id)
+          const current = servers.list.find((s) => s.id === r.id)
           if (!current) throw new Error('the server was removed in the meantime')
-          const saved = await servers.save({ ...current, ...plan.patch })
+          const saved = await servers.save({ ...current, ...r.patch })
           run.result = `Updated: ${serverLine(saved, ssh.credentials).slice(2)}`
           break
         }
         case 'remove':
-          await servers.remove(plan.id)
-          run.result = `Removed server ${plan.id}.`
+          await servers.remove(r.id)
+          run.result = `Removed server ${r.id}.`
           break
         case 'run':
-          await runTargets(run, plan, io)
-          run.result = runResultText(plan.command, run.targets ?? [])
+          await runTargets(run, r, io)
+          run.result = runResultText(r.command, run.targets ?? [])
           break
       }
       run.status = io.aborted() ? 'cancelled' : 'done'
     } catch (e) {
-      run.status = 'error'
-      run.error = errorMessage(e)
-      run.result = `Error: ${run.error}`
+      fail(errorMessage(e))
     }
   }
 
   function cancel() {
-    for (const id of running) void sshExecCancel(id).catch(() => {})
+    for (const id of running) {
+      stopped.add(id)
+      void sshExecCancel(id).catch(() => {})
+    }
     hostKeyQueue.length = 0
     shown = null
     hostKey.value = null

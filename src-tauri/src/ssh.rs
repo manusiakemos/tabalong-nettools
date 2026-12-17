@@ -402,6 +402,26 @@ const SERVER_EXEC_MAX_TIMEOUT_MS: u64 = 3_600_000;
 /// Connect timeout for `server_exec`, as in the SSH tool.
 const SERVER_EXEC_CONNECT_MS: u64 = 10_000;
 
+/// The login the user saw when approving a command: `server_exec` refuses to
+/// run when the saved server no longer matches it (another approved call, or
+/// an edit in My Server List, changed it in the meantime).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpectedLogin {
+    pub host: String,
+    pub port: Option<u16>,
+    pub ssh_user: Option<String>,
+    pub credential_id: String,
+}
+
+fn login_matches(server: &db::Server, expected: &ExpectedLogin) -> bool {
+    let user = |u: Option<&str>| u.map(str::trim).filter(|u| !u.is_empty()).map(str::to_owned);
+    server.host == expected.host
+        && server.port == expected.port
+        && user(server.ssh_user.as_deref()) == user(expected.ssh_user.as_deref())
+        && server.ssh_credential_id.as_deref() == Some(expected.credential_id.as_str())
+}
+
 /// SSH login of a saved server: its credential, the user (the server's own,
 /// else the credential's) and the port (the server's, else 22).
 fn server_login(server: &db::Server, cred: &SshCredential) -> Value {
@@ -428,12 +448,14 @@ fn server_login(server: &db::Server, cred: &SshCredential) -> Value {
 /// `hostKey` event on `on_event` and is answered with `ssh_hostkey_reply`,
 /// using `exec_id` as the task id. `ssh_exec_cancel(exec_id)` stops it.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn server_exec(
     app: AppHandle,
     state: State<'_, AppState>,
     server_id: String,
     exec_id: String,
     command: String,
+    expected: ExpectedLogin,
     timeout_ms: Option<u64>,
     on_event: Channel<TaskEvent>,
 ) -> Result<netkit::ssh::ExecOutput, String> {
@@ -450,6 +472,12 @@ pub async fn server_exec(
     let (server, cred) = {
         let conn = state.db()?;
         let server = db::server_get(&conn, &server_id)?;
+        if !login_matches(&server, &expected) {
+            return Err(
+                "the SSH login of this server (host, port, user or credential) changed after the command was approved; not run"
+                    .into(),
+            );
+        }
         let cred_id = server
             .ssh_credential_id
             .clone()
@@ -493,10 +521,10 @@ pub async fn server_exec(
     });
     let verifier = Arc::new(Verifier {
         app,
-        task_id: exec_id,
+        task_id: exec_id.clone(),
         ctx: ctx.clone(),
     });
-    match netkit::ssh::exec_once(
+    let result = netkit::ssh::exec_once(
         params,
         &ctx,
         verifier,
@@ -504,8 +532,10 @@ pub async fn server_exec(
         std::time::Duration::from_millis(timeout),
         EXEC_MAX_OUTPUT,
     )
-    .await
-    {
+    .await;
+    // a login given up while the host key question was open leaves it behind
+    lock(&state.ssh.waiters).remove(&exec_id);
+    match result {
         Ok(out) => Ok(out),
         Err(netkit::Error::Cancelled) => Ok(cancelled()),
         Err(e) => Err(e.to_string()),
@@ -740,5 +770,33 @@ mod tests {
         assert_eq!(p["port"], 2222);
         server.ssh_user = Some("  ".into());
         assert_eq!(server_login(&server, &cred)["username"], "admin");
+    }
+
+    #[test]
+    fn login_must_match_what_was_approved() {
+        let server = db::Server {
+            host: "pve1.lan".into(),
+            port: Some(22),
+            ssh_user: Some("root".into()),
+            ssh_credential_id: Some("c1".into()),
+            ..Default::default()
+        };
+        let expected = ExpectedLogin {
+            host: "pve1.lan".into(),
+            port: Some(22),
+            ssh_user: Some(" root ".into()),
+            credential_id: "c1".into(),
+        };
+        assert!(login_matches(&server, &expected));
+        let changed = |f: fn(&mut db::Server)| {
+            let mut s = server.clone();
+            f(&mut s);
+            login_matches(&s, &expected)
+        };
+        assert!(!changed(|s| s.host = "evil.example".into()));
+        assert!(!changed(|s| s.port = Some(2222)));
+        assert!(!changed(|s| s.ssh_user = None));
+        assert!(!changed(|s| s.ssh_credential_id = Some("c2".into())));
+        assert!(!changed(|s| s.ssh_credential_id = None));
     }
 }

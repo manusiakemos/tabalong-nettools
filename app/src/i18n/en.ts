@@ -651,10 +651,12 @@ const en: typeof id = {
       failed: '{n} failed',
       skipped: '{n} skipped',
       localOnly: 'local data',
+      credWarn: 'The saved credential "{cred}" (password or key) will be used to log in to {login}. Make sure you own this host.',
       target: {
         queued: 'Waiting for its turn',
         noCredential: 'No SSH credential yet',
-        timedOut: 'Timed out ({time})',
+        timedOut: 'Timed out ({time}), stopped',
+        noExit: 'Connection closed without an exit status',
       },
     },
     insert: 'Insert',

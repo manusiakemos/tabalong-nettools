@@ -26,6 +26,9 @@ use crate::{Ctx, Error, Result};
 
 /// How long the user has to answer a host key question.
 pub const HOST_KEY_TIMEOUT: Duration = Duration::from_secs(120);
+/// [`exec_once`]: time for the banner, key exchange and authentication,
+/// on top of the TCP connect timeout and the host key question.
+const LOGIN_SLACK: Duration = Duration::from_secs(30);
 const TRANSFER_CHUNK: usize = 64 * 1024;
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
@@ -721,9 +724,11 @@ pub async fn run(
 
 /// Connects, runs one command without a PTY (as [`SshConn::exec`]) and
 /// disconnects. Used by the AI DevOps assistant for saved servers that have
-/// no open terminal. `timeout` covers the command only; connecting is bounded
-/// by `p.timeout_ms`, the host key question by the verifier, and both stop
-/// on `ctx.cancel` (as [`Error::Cancelled`]).
+/// no open terminal. `timeout` covers the command only. Logging in (TCP,
+/// SSH banner, key exchange, the host key question and authentication) has
+/// its own deadline, so a host that accepts TCP and then stays silent cannot
+/// hold a caller forever. Everything stops on `ctx.cancel` (as
+/// [`Error::Cancelled`]).
 pub async fn exec_once(
     p: SshParams,
     ctx: &Ctx,
@@ -732,7 +737,10 @@ pub async fn exec_once(
     timeout: Duration,
     max_output: usize,
 ) -> Result<ExecOutput> {
-    let session = connect(&p, ctx, verifier).await?;
+    let login = Duration::from_millis(p.timeout_ms.clamp(1000, 60_000)) + HOST_KEY_TIMEOUT + LOGIN_SLACK;
+    let session = tokio::time::timeout(login, connect(&p, ctx, verifier))
+        .await
+        .map_err(|_| Error::Other("the server did not finish the SSH login in time".into()))??;
     let conn = SshConn {
         handle: session.handle,
         sftp: OnceCell::new(),

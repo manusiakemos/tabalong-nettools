@@ -5,7 +5,7 @@
 import MarkdownIt from 'markdown-it'
 import { i18n } from '@/i18n'
 import { stripAnsi } from './format'
-import type { AiToolCall, AiToolSpec, ExecOutput } from './ipc'
+import type { AiToolCall, AiToolSpec, ExecOutput, ExpectedLogin } from './ipc'
 import type { TermRunState } from './termAgent'
 
 /** ssh: an open SSH session; result: a tool result; devops: the AI screen, with the server list */
@@ -62,6 +62,10 @@ export interface AiTargetRun {
   serverId: string
   name: string
   host: string
+  /** `user@host:port` it logs in as (shown on the card) */
+  login?: string
+  /** the login as approved; the backend refuses a server that changed since */
+  expected?: ExpectedLogin
   /** skipped: cannot run there (no saved SSH credential) */
   status: 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'skipped'
   output?: ExecOutput
@@ -252,7 +256,9 @@ export function systemPrompt(mode: AiMode, extra?: { host?: string; runner?: AiC
         '(/var/run/reboot-required, or a newer kernel installed than the running one), and never reboot without being asked. ' +
         'Read-only commands run immediately; anything else waits for the user to approve the whole batch, so first say what will ' +
         'change and on which servers. Warn clearly about reboots, service restarts, deletions, and firewall, sshd or network changes. ' +
-        'Check before you change, and for a risky change try one server before the rest. Give long commands a timeoutSec. ' +
+        'Check before you change, and for a risky change try one server before the rest. A command still running at its timeout ' +
+        '(30 s read-only, 30 min approved by default) is killed, which can leave dpkg half done: give package upgrades timeoutSec 3600, ' +
+        'and if one was cut off, check dpkg --audit and repair with dpkg --configure -a. ' +
         'After a run, summarise per server (a short table: server, result) and cite the evidence. ' +
         'Passwords and private keys are never shown to you and you cannot create them: the user saves SSH credentials in the SSH ' +
         'tool, and you assign one to a server by its label. A server without a saved credential cannot be reached until the user ' +
@@ -366,6 +372,21 @@ export function terminalSafe(text: string): string {
     .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '')
     .trim()
 }
+
+/**
+ * Invisible or reordering characters (zero-width, bidi overrides, line
+ * separators, C0/C1 controls other than tab and newline): the command shown
+ * on an approval card could read differently from the one that runs.
+ */
+// eslint-disable-next-line no-control-regex
+const HIDDEN = /[\p{Cf}\u2028\u2029\x00-\x08\x0b-\x1f\x7f-\x9f]/u
+
+export function hasHiddenChars(cmd: string): boolean {
+  return HIDDEN.test(cmd)
+}
+
+export const HIDDEN_CHARS_ERROR =
+  'the command contains invisible or control characters (zero-width, bidi, carriage return); send it as plain text'
 
 const RISKY: RegExp[] = [
   /\brm\s+(-[a-z]*[rf][a-z]*\s+)+/i,

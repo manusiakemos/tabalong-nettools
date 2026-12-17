@@ -705,16 +705,25 @@ export function sshExecCancel(execId: string): Promise<void> {
   return invoke<void>('ssh_exec_cancel', { execId })
 }
 
+/** The SSH login of a saved server as the user approved it. */
+export interface ExpectedLogin {
+  host: string
+  port: number | null
+  sshUser: string | null
+  credentialId: string
+}
+
 /**
  * Logs in to a saved server with its saved SSH credential, runs one command
- * (no PTY) and disconnects (AI DevOps). A host key question arrives on
- * `onHostKey`; answer it with `sshHostkeyReply(execId, ...)`. Stop with
- * `sshExecCancel(execId)`.
+ * (no PTY) and disconnects (AI DevOps). Refused when the server's login no
+ * longer matches `expected`. A host key question arrives on `onHostKey`;
+ * answer it with `sshHostkeyReply(execId, ...)`. Stop with `sshExecCancel(execId)`.
  */
 export function serverExec(
   serverId: string,
   execId: string,
   command: string,
+  expected: ExpectedLogin,
   timeoutMs: number,
   onHostKey: (prompt: HostKeyPrompt) => void,
 ): Promise<ExecOutput> {
@@ -731,5 +740,5 @@ export function serverExec(
       })
     }
   }
-  return invoke<ExecOutput>('server_exec', { serverId, execId, command, timeoutMs, onEvent })
+  return invoke<ExecOutput>('server_exec', { serverId, execId, command, expected, timeoutMs, onEvent })
 }

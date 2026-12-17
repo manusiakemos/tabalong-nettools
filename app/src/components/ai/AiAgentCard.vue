@@ -20,7 +20,7 @@ import {
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import type { AiTargetRun, AiToolRun } from '@/lib/ai'
-import { ADD_SERVER, LIST_SERVERS, REMOVE_SERVER, RUN_ON_SERVERS, UPDATE_SERVER } from '@/lib/devops'
+import { ADD_SERVER, LIST_SERVERS, REMOVE_SERVER, RUN_ON_SERVERS, UPDATE_SERVER, execFailed } from '@/lib/devops'
 import { fmtDuration, stripAnsi } from '@/lib/format'
 
 /** A DevOps tool call: what it does, approval buttons, and per-server results. */
@@ -40,8 +40,7 @@ const ICONS = {
 } as Record<string, typeof Wrench>
 const icon = computed(() => ICONS[props.run.call.name] ?? Wrench)
 
-const targetFailed = (x: AiTargetRun) =>
-  x.status === 'error' || (x.status === 'done' && !!x.output && (x.output.timedOut || (x.output.exitCode !== null && x.output.exitCode !== 0) || !!x.output.signal))
+const targetFailed = (x: AiTargetRun) => x.status === 'error' || (x.status === 'done' && !!x.output && execFailed(x.output))
 
 const failed = computed(() => props.run.status === 'error' || (props.run.status === 'done' && (props.run.targets ?? []).some(targetFailed)))
 
@@ -93,7 +92,8 @@ function targetText(x: AiTargetRun): string {
     default:
       if (!o) return ''
       if (o.timedOut) return t('ai.devops.target.timedOut', { time: fmtDuration(o.durationMs) })
-      return `${o.exitCode !== null ? t('ai.tool.exit', { code: o.exitCode }) : (o.signal ?? t('ai.tool.finished'))} · ${fmtDuration(o.durationMs)}`
+      if (o.exitCode === null && !o.signal) return t('ai.devops.target.noExit')
+      return `${o.exitCode !== null ? t('ai.tool.exit', { code: o.exitCode }) : o.signal} · ${fmtDuration(o.durationMs)}`
   }
 }
 
@@ -115,6 +115,10 @@ function outputOf(x: AiTargetRun): string {
       <code class="min-w-0 flex-1 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap text-terminal-hl">{{ run.command }}</code>
     </div>
     <p v-if="run.reason" class="px-3 pt-1 text-xs opacity-70">{{ run.reason }}</p>
+    <p v-if="run.warning && (run.status === 'pending' || run.status === 'queued')" class="flex items-start gap-1 px-3 pt-1 text-xs text-accent-yellow">
+      <TriangleAlert class="mt-0.5 size-3.5 shrink-0" />
+      {{ run.warning }}
+    </p>
 
     <dl v-if="run.fields?.length" class="mx-3 mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
       <template v-for="f in run.fields" :key="f.label">
@@ -138,7 +142,7 @@ function outputOf(x: AiTargetRun): string {
           <CircleCheck v-else-if="x.status === 'done'" class="size-3.5 shrink-0 text-accent-green" />
           <CircleMinus v-else class="size-3.5 shrink-0 opacity-50" />
           <span class="min-w-0 truncate">{{ x.name }}</span>
-          <span class="hidden min-w-0 truncate font-mono opacity-50 medium:inline">{{ x.host }}</span>
+          <span class="min-w-0 truncate font-mono opacity-50" :title="x.login ?? x.host">{{ x.login ?? x.host }}</span>
           <span class="ml-auto min-w-0 truncate pl-2 text-right" :class="targetFailed(x) ? 'text-accent-red' : 'opacity-70'">{{ targetText(x) }}</span>
           <ChevronDown v-if="outputOf(x)" class="size-3.5 shrink-0 opacity-70 transition-transform" :class="open[x.serverId] ? 'rotate-180' : ''" />
         </component>

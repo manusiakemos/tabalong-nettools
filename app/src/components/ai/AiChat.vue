@@ -11,7 +11,9 @@ import AiToolCard from './AiToolCard.vue'
 import AiAgentCard from './AiAgentCard.vue'
 import { usesHistoryExpansion } from '@/lib/termAgent'
 import {
+  HIDDEN_CHARS_ERROR,
   RUN_COMMAND,
+  hasHiddenChars,
   head,
   isCutShort,
   isReadOnly,
@@ -261,6 +263,11 @@ async function execute(run: AiToolRun) {
   if (run.call.name !== RUN_COMMAND || !run.command) {
     run.status = 'error'
     run.error = run.call.name !== RUN_COMMAND ? `unknown tool ${run.call.name}` : 'the command argument is missing'
+    return
+  }
+  if (hasHiddenChars(run.command.replace(/\r?\n/g, '\n'))) {
+    run.status = 'error'
+    run.error = HIDDEN_CHARS_ERROR
     return
   }
   if (runner.kind === 'terminal') {
