@@ -21,6 +21,7 @@ pub struct Capabilities {
     pub traceroute: bool,
     pub arp: bool,
     pub httpbench: bool,
+    pub wifi: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -123,6 +124,7 @@ pub fn info() -> NetInfo {
             traceroute: icmp,
             arp: ARP_SUPPORTED,
             httpbench: crate::HTTPBENCH_SUPPORTED,
+            wifi: crate::wifi::supported(),
         },
     }
 }

@@ -144,6 +144,7 @@ not used for tracking". Rekomendasi: nyatakan, karena lebih aman bagi peninjauan
 |---|---|---|
 | `ACCESS_LOCAL_NETWORK` (Perangkat di sekitar) | Android 17+ | Dipakai LAN Scan, Ping, Port Scan, dan Telnet ke alamat di jaringan lokal pengguna. Tidak dipakai untuk lokasi. |
 | `CHANGE_WIFI_MULTICAST_STATE` | Android | Menerima jawaban mDNS saat LAN Scan untuk menampilkan nama perangkat. |
+| `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `CHANGE_WIFI_STATE` | Android | Wi-Fi Analyzer (sejak 0.6.0): Android hanya memberikan hasil scan Wi-Fi bila aplikasi punya izin lokasi presisi dan Lokasi aktif. Izin diminta saat pengguna menekan Scan di Wi-Fi Analyzer, bukan saat aplikasi dibuka. Lokasi perangkat tidak dibaca, disimpan, atau dikirim; hasil scan (nama jaringan, BSSID, saluran, sinyal) hanya ditampilkan di perangkat dan disimpan di Recent Tasks lokal. Play Console: isi deklarasi izin lokasi (foreground saja, bukan background) dan Data safety: lokasi **tidak dikumpulkan** karena data tidak keluar dari perangkat. |
 | Local Network (`NSLocalNetworkUsageDescription`, `NSBonjourServices`) | iOS | Sama: LAN Scan dan alat lain ke perangkat di jaringan lokal. |
 
 ## Catatan untuk reviewer (App Review Information / Play)

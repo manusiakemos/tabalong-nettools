@@ -21,6 +21,7 @@ pub mod telnet;
 pub mod traceroute;
 pub mod util;
 pub mod whois;
+pub mod wifi;
 
 use std::sync::Arc;
 
@@ -165,6 +166,7 @@ pub enum ToolKind {
     Ssh,
     Lanscan,
     Httpbench,
+    Wifi,
     Speedtest,
 }
 
@@ -183,6 +185,7 @@ impl ToolKind {
             ToolKind::Ssh => "ssh",
             ToolKind::Lanscan => "lanscan",
             ToolKind::Httpbench => "httpbench",
+            ToolKind::Wifi => "wifi",
             ToolKind::Speedtest => "speedtest",
         }
     }
@@ -214,7 +217,7 @@ pub struct SshHooks {
 /// Runs one tool. `interactive` is only used by Telnet and SSH.
 pub async fn run_tool(kind: ToolKind, raw: Value, ctx: &Ctx, interactive: Option<Interactive>) -> Result<Value> {
     #[cfg(target_os = "android")]
-    if !matches!(kind, ToolKind::Dns | ToolKind::Whois) && util::local_network_blocked() {
+    if !matches!(kind, ToolKind::Dns | ToolKind::Whois | ToolKind::Wifi) && util::local_network_blocked() {
         ctx.log(
             "Android is blocking local network access. To reach devices on your Wi-Fi/LAN, \
              allow the Nearby devices permission for this app in system Settings.",
@@ -248,6 +251,7 @@ pub async fn run_tool(kind: ToolKind, raw: Value, ctx: &Ctx, interactive: Option
             )
         }
         ToolKind::Lanscan => summary(lanscan::run(params(raw)?, ctx).await?),
+        ToolKind::Wifi => summary(wifi::run(params(raw)?, ctx).await?),
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         ToolKind::Httpbench => summary(httpbench::run(params(raw)?, ctx).await?),
         #[cfg(any(target_os = "android", target_os = "ios"))]

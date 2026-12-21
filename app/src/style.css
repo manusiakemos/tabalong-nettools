@@ -97,6 +97,45 @@
 }
 
 /*
+ * Wi-Fi Analyzer. Ten categorical colours keep a network recognisable between
+ * the channel graph and the lists (each at least 4.5:1 on --surface in its
+ * theme), plus one colour per interference severity.
+ */
+:root {
+  --wifi-c1: #1a73e8;
+  --wifi-c2: #c5221f;
+  --wifi-c3: #188038;
+  --wifi-c4: #a85a00;
+  --wifi-c5: #8430ce;
+  --wifi-c6: #007b83;
+  --wifi-c7: #b80672;
+  --wifi-c8: #5f6b00;
+  --wifi-c9: #9a3412;
+  --wifi-c10: #3f51b5;
+  --wifi-sev-high: #c5221f;
+  --wifi-sev-medium: #a85a00;
+  --wifi-sev-low: var(--on-surface-variant);
+}
+[data-theme='dark'] {
+  --wifi-c1: #8ab4f8;
+  --wifi-c2: #f28b82;
+  --wifi-c3: #81c995;
+  --wifi-c4: #fcad70;
+  --wifi-c5: #c58af9;
+  --wifi-c6: #78d9ec;
+  --wifi-c7: #ff8bcb;
+  --wifi-c8: #d4e157;
+  --wifi-c9: #fdd663;
+  --wifi-c10: #9fa8da;
+  --wifi-sev-high: #f28b82;
+  --wifi-sev-medium: #fdd663;
+}
+/* Diagonal hatching marks shared spectrum everywhere on the Wi-Fi screen; colour = currentColor. */
+@utility wifi-hatch {
+  background-image: repeating-linear-gradient(45deg, currentColor 0 2px, transparent 2px 5px);
+}
+
+/*
  * Static scales. Sizes are the Antigravity px values expressed in rem
  * (value / 16), identical at the default text size but able to follow the
  * system text size, which the PRD requires.

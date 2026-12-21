@@ -28,9 +28,12 @@ import type {
   TracerouteSummary,
   WhoisItem,
   WhoisSummary,
+  WifiItem,
+  WifiSummary,
 } from './ipc'
 import { fmtBytes, fmtDateTime, fmtDuration, fmtMbps, fmtMs, fmtPct, fmtRate } from './format'
 import { freeIps, rangeLabel, toRanges } from './net'
+import { WIFI_BANDS, adviceLines, bandLabel, blockLabel, channelAdvice } from './wifi'
 
 export interface Report {
   title: string
@@ -40,6 +43,8 @@ export interface Report {
   rows: string[][]
   /** Free text appended after the table (whois raw text, telnet log). */
   text?: string
+  /** columns holding text anyone nearby can choose (Wi-Fi names): never a CSV formula */
+  untrustedColumns?: number[]
 }
 
 export interface ReportInput<K extends TaskKind = TaskKind> {
@@ -262,6 +267,106 @@ function buildToolReport(input: ReportInput): Report {
         ]),
       }
     }
+    case 'wifi': {
+      // Only the latest round is exported; it is also the only one history stores.
+      const items = input.items as WifiItem[]
+      const last = items[items.length - 1]
+      const s = input.summary as WifiSummary | null
+      const networks = last?.networks ?? []
+      const connectedId = last?.analysis?.connectedId
+      const me = networks.find((n) => (connectedId ? n.id === connectedId : n.connected)) ?? null
+      const mine = me ?? s?.connected ?? null
+      const name = (ssid: string | null) => ssid || t('wifi.hidden')
+      const channels = last?.analysis?.channels ?? []
+      const overlaps = last?.analysis?.overlaps ?? []
+      // Networks not seen this round are stale; `summary.networks` leaves them out too.
+      const seen = networks.filter((n) => n.missed === 0)
+      const lines: string[] = []
+      if (overlaps.length) {
+        const byId = new Map(networks.map((n) => [n.id, n]))
+        lines.push(`${t('wifi.report.overlaps')}:`)
+        for (const o of overlaps) {
+          const n = byId.get(o.id)
+          if (!n) continue
+          lines.push(
+            `  ${name(n.ssid)}${n.bssid ? ` (${n.bssid})` : ''}: ${t('wifi.channelN', { n: n.channel })}, ${n.rssiDbm} dBm, ` +
+              `${t(`wifi.kind.${o.kind}`)}, ${t('wifi.overlapMhz', { n: o.overlapMhz })}, ${t(`wifi.severity.${o.severity}`)}` +
+              (o.sameSsid ? `, ${t('wifi.sameSsid')}` : ''),
+          )
+        }
+      }
+      if (channels.length) {
+        lines.push(`${t('wifi.report.channels')}:`)
+        for (const band of WIFI_BANDS) {
+          const list = channels.filter((c) => c.band === band)
+          if (!list.length) continue
+          const cells = list.map((c) => {
+            const notes = [
+              c.loadDbm === null ? t('wifi.free') : `${Math.round(c.loadDbm)} dBm`,
+              t('wifi.aps', { n: c.aps }),
+              ...(c.current ? [t('wifi.current')] : []),
+              ...(c.best ? [t('wifi.best')] : []),
+              ...(c.bestDfs ? [t('wifi.bestDfs')] : c.dfs ? ['DFS'] : []),
+            ]
+            return `    ${blockLabel(c)}: ${notes.join(', ')}`
+          })
+          lines.push(`  ${bandLabel(band)}`, ...cells)
+        }
+        const advice = adviceLines(channelAdvice(channels, me), t)
+        if (advice.length) lines.push(`${t('wifi.report.advice')}:`, ...advice.map((a) => `  ${a}`))
+      }
+      return {
+        ...base,
+        summary: last
+          ? [
+              [t('wifi.report.networks'), String(seen.length)],
+              [t('wifi.report.round'), String(s?.rounds ?? last.round)],
+              [
+                t('wifi.report.yours'),
+                mine
+                  ? `${name(mine.ssid)}, ${t('wifi.channelN', { n: mine.channel })}, ${mine.widthMhz} MHz, ${bandLabel(mine.band)}`
+                  : t('wifi.report.none'),
+              ],
+              ...(mine
+                ? [
+                    [
+                      t('wifi.report.strong'),
+                      String(s?.overlaps ?? overlaps.filter((o) => o.severity !== 'low').length),
+                    ] as [string, string],
+                  ]
+                : []),
+            ]
+          : [],
+        columns: [
+          'SSID',
+          'BSSID',
+          t('wifi.col.signal'),
+          t('wifi.col.channel'),
+          t('wifi.report.width'),
+          t('wifi.col.band'),
+          t('wifi.col.security'),
+          'Wi-Fi',
+          t('wifi.col.cochannel'),
+          t('wifi.col.overlapping'),
+        ],
+        rows: [...seen]
+          .sort((a, b) => b.rssiDbm - a.rssiDbm)
+          .map((n) => [
+            name(n.ssid),
+            dash(n.bssid),
+            `${n.rssiDbm} dBm`,
+            String(n.channel),
+            `${n.widthMhz} MHz`,
+            bandLabel(n.band),
+            dash(n.security),
+            dash(n.generation),
+            String(n.cochannel),
+            String(n.overlapping),
+          ]),
+        untrustedColumns: [0],
+        text: lines.length ? lines.join('\n') : undefined,
+      }
+    }
     case 'httpbench': {
       const items = input.items as HttpbenchItem[]
       const s = input.summary as HttpbenchSummary | null
@@ -412,7 +517,12 @@ export function toCsv(columns: string[], rows: (string | number | null | undefin
 }
 
 export function reportToCsv(r: Report): string {
-  if (r.columns.length) return toCsv(r.columns, r.rows)
+  if (r.columns.length) {
+    const rows = r.untrustedColumns
+      ? r.rows.map((row) => row.map((c, i) => (r.untrustedColumns!.includes(i) && /^[=+\-@\t\r]/.test(c) ? `'${c}` : c)))
+      : r.rows
+    return toCsv(r.columns, rows)
+  }
   // Tools without a table (whois, telnet): key/value rows
   const rows: string[][] = [...r.meta, ...r.summary]
   if (r.text) rows.push([t('report.output'), r.text])

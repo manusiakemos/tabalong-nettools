@@ -13,6 +13,7 @@ export type TaskKind =
   | 'telnet'
   | 'ssh'
   | 'lanscan'
+  | 'wifi'
   | 'httpbench'
   | 'speedtest'
 export const TASK_KINDS: TaskKind[] = [
@@ -24,6 +25,7 @@ export const TASK_KINDS: TaskKind[] = [
   'telnet',
   'ssh',
   'lanscan',
+  'wifi',
   'httpbench',
   'speedtest',
 ]
@@ -125,6 +127,13 @@ export interface LanscanParams {
   mdns: boolean
 }
 
+export interface WifiParams {
+  /** 1 = scan once, 0 = keep scanning until Stop */
+  count: number
+  /** raised by the backend to the platform minimum (5 s desktop, 30 s Android) */
+  intervalSec: number
+}
+
 /** HTTP Benchmark limits, enforced again in Rust (netkit::httpbench). */
 export const HTTPBENCH_MAX_CONNECTIONS = 64
 export const HTTPBENCH_MAX_DURATION_SEC = 30
@@ -201,6 +210,7 @@ export interface ParamsMap {
   telnet: TelnetParams
   ssh: SshParams
   lanscan: LanscanParams
+  wifi: WifiParams
   httpbench: HttpbenchParams
   speedtest: SpeedtestParams
 }
@@ -259,6 +269,87 @@ export interface LanscanItem {
   isSelf: boolean
 }
 
+export type WifiBand = '2.4' | '5' | '6'
+
+export interface WifiNetwork {
+  /** stable across rounds (BSSID when known) */
+  id: string
+  /** null = hidden network, or the OS hid the name */
+  ssid: string | null
+  /** lowercase aa:bb:cc:dd:ee:ff */
+  bssid: string | null
+  rssiDbm: number
+  band: WifiBand
+  /** primary channel number */
+  channel: number
+  widthMhz: number
+  /** centre of the whole channel */
+  centerMhz: number
+  lowMhz: number
+  highMhz: number
+  security: string | null
+  /** Wi-Fi generation 4..7 */
+  generation: number | null
+  connected: boolean
+  /** 0 = seen this round; 1..3 = not seen for N rounds */
+  missed: number
+  /** other APs on the same primary channel with signal >= -80 dBm */
+  cochannel: number
+  /** other APs partially overlapping (different primary) with signal >= -80 dBm */
+  overlapping: number
+}
+
+export interface WifiOverlap {
+  /** WifiNetwork.id */
+  id: string
+  /** same primary channel (shared airtime) or partial overlap (noise, collisions) */
+  kind: 'cochannel' | 'overlap'
+  overlapMhz: number
+  severity: 'high' | 'medium' | 'low'
+  /** same SSID as the connected network (mesh or extender) */
+  sameSsid: boolean
+}
+
+export interface WifiChannelRating {
+  band: WifiBand
+  /** primary/first channel of the candidate block */
+  channel: number
+  widthMhz: number
+  lowMhz: number
+  highMhz: number
+  /** APs overlapping this candidate (the connected AP excluded) */
+  aps: number
+  /** combined power of the overlapping APs; null = nothing overlaps. Lower is better */
+  loadDbm: number | null
+  dfs: boolean
+  current: boolean
+  best: boolean
+  /** a DFS candidate that is lower than the best non-DFS one */
+  bestDfs: boolean
+}
+
+export interface WifiAnalysis {
+  connectedId: string | null
+  /** networks overlapping the connected one, worst first */
+  overlaps: WifiOverlap[]
+  /** candidate channels per band, in channel order */
+  channels: WifiChannelRating[]
+}
+
+/** One scan round. Recent Tasks stores only the last one. */
+export interface WifiItem {
+  /** 1-based */
+  round: number
+  /** ms since epoch */
+  at: number
+  /** Android throttled this scan; the data is from an earlier one */
+  stale: boolean
+  /** the OS hid SSIDs and BSSIDs */
+  namesHidden: boolean
+  networks: WifiNetwork[]
+  analysis: WifiAnalysis
+}
+
 /** One-second window of an HTTP Benchmark run (the last one may be shorter). */
 export interface HttpbenchItem {
   /** seconds since start, at the end of the window */
@@ -299,6 +390,7 @@ export interface ItemMap {
   telnet: never
   ssh: never
   lanscan: LanscanItem
+  wifi: WifiItem
   httpbench: HttpbenchItem
   speedtest: SpeedtestItem
 }
@@ -376,6 +468,14 @@ export interface LanscanSummary {
   interceptedPorts?: number[]
 }
 
+export interface WifiSummary {
+  rounds: number
+  networks: number
+  connected: { ssid: string | null; band: WifiBand; channel: number; widthMhz: number } | null
+  /** overlaps with severity high or medium */
+  overlaps: number
+}
+
 export interface HttpbenchSummary {
   url: string
   ip: string
@@ -446,6 +546,7 @@ export interface SummaryMap {
   telnet: TelnetSummary
   ssh: SshSummary
   lanscan: LanscanSummary
+  wifi: WifiSummary
   httpbench: HttpbenchSummary
   speedtest: SpeedtestSummary
 }
@@ -596,8 +697,11 @@ export interface NetInterface {
 export interface NetInfo {
   interfaces: NetInterface[]
   platform: string
-  capabilities: { icmp: boolean; arp: boolean; traceroute: boolean; httpbench: boolean }
+  capabilities: { icmp: boolean; arp: boolean; traceroute: boolean; httpbench: boolean; wifi: boolean }
 }
+
+/** Opens the OS page where the permission or switch the Wi-Fi scan needs can be changed. */
+export const wifiOpenSettings = (page: 'location' | 'app') => invoke<void>('wifi_open_settings', { page })
 
 export interface Server {
   id: string

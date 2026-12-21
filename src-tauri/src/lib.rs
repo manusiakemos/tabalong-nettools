@@ -2,6 +2,7 @@ mod ai;
 mod db;
 mod keychain;
 mod ssh;
+mod wifi;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -108,6 +109,11 @@ impl Collector {
     fn push(&mut self, kind: ToolKind, event: &TaskEvent) {
         match event {
             TaskEvent::Item { data } => {
+                // Monitoring Wi-Fi streams whole snapshots; only the last is kept.
+                if kind == ToolKind::Wifi {
+                    self.items = vec![data.clone()];
+                    return;
+                }
                 // LAN Scan items are upserts keyed by IP.
                 if kind == ToolKind::Lanscan
                     && let Some(existing) = self
@@ -124,7 +130,12 @@ impl Collector {
                     self.truncated = true;
                 }
             }
-            TaskEvent::Log { message } => self.logs.push(message.clone()),
+            TaskEvent::Log { message } => {
+                // Long Wi-Fi monitoring repeats the same failure; store it once in a row.
+                if kind != ToolKind::Wifi || self.logs.last() != Some(message) {
+                    self.logs.push(message.clone());
+                }
+            }
             TaskEvent::Output { data } => {
                 let room = MAX_OUTPUT.saturating_sub(self.output.len());
                 self.output.extend_from_slice(&data[..data.len().min(room)]);
@@ -241,6 +252,11 @@ async fn task_start(
         }
         io
     });
+
+    #[cfg(target_os = "macos")]
+    if kind == ToolKind::Wifi {
+        wifi::request_location(&app);
+    }
 
     let task_id = id.clone();
     tauri::async_runtime::spawn(async move {
@@ -418,7 +434,10 @@ fn disable_ios_inset_adjustment(app: &tauri::App) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(wifi::init());
+    builder
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -486,6 +505,7 @@ pub fn run() {
             ai::ai_models,
             ai::ai_chat,
             ai::ai_cancel,
+            wifi::wifi_open_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tabalong NetTools");

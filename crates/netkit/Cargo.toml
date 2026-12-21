@@ -36,7 +36,12 @@ hdrhistogram = { version = "7", default-features = false }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_WiFi", "Win32_Networking_WinSock"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-core-wlan = { version = "0.3", default-features = false, features = ["std", "bitflags", "CoreWLANTypes", "CWChannel", "CWInterface", "CWNetwork", "CWWiFiClient"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSEnumerator", "NSError", "NSSet", "NSString"] }
 
 [dev-dependencies]
 getrandom = { version = "0.4", features = ["sys_rng"] }

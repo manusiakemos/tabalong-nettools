@@ -116,7 +116,10 @@ const report = () =>
       <Progress :model-value="pct" />
     </div>
 
-    <TaskNotice :status="task.status" :error="task.error" :logs="task.logs" />
+    <!-- Tools with their own error codes replace the notice. -->
+    <slot name="task-notice">
+      <TaskNotice :status="task.status" :error="task.error" :logs="task.logs" />
+    </slot>
 
     <slot />
 

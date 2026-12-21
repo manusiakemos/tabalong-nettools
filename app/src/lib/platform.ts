@@ -20,3 +20,21 @@ export function isMobile(): boolean {
 }
 
 export const isDesktop = () => !isMobile()
+
+export type Platform = ReturnType<typeof platform>
+
+/** Android only. Outside Tauri the user agent decides. */
+export function isAndroid(): boolean {
+  const os = currentPlatform()
+  return os ? os === 'android' : /Android/i.test(navigator.userAgent)
+}
+
+/** The OS reported by Tauri; null outside Tauri (plain `vite` in a browser). */
+export function currentPlatform(): Platform | null {
+  if (!isTauri()) return null
+  try {
+    return platform()
+  } catch {
+    return null
+  }
+}

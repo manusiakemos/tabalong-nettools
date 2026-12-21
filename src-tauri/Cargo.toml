@@ -39,6 +39,9 @@ apple-native-keyring-store = { version = "1", features = ["protected"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
+# Location permission for the Wi-Fi Analyzer.
+objc2 = "0.6"
+objc2-core-location = { version = "0.3", default-features = false, features = ["std", "CLLocationManager"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = "1"

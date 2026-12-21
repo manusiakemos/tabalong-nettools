@@ -16,8 +16,9 @@ const { t } = useI18n()
 const router = useRouter()
 const { compact } = useWindowClass()
 
-// LAN Scan takes a subnet and Speed Test a server profile, not a saved host.
-const tools = computed(() => TOOLS.filter((x) => x.kind !== 'lanscan' && x.kind !== 'speedtest'))
+// LAN Scan takes a subnet, Speed Test a server profile, and Wi-Fi Analyzer no
+// target at all, so a saved host cannot prefill them.
+const tools = computed(() => TOOLS.filter((x) => x.kind !== 'lanscan' && x.kind !== 'speedtest' && x.kind !== 'wifi'))
 
 function go(route: string, usesPort?: boolean) {
   const s = props.server

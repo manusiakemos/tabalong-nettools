@@ -45,7 +45,9 @@
       "minSdkVersion": 24
     },
     "macOS": {
-      "minimumSystemVersion": "11.0"
+      "minimumSystemVersion": "11.0",
+      "infoPlist": "Info.macos.plist",
+      "entitlements": "Entitlements.plist"
     },
     "createUpdaterArtifacts": true
   },

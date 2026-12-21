@@ -11,7 +11,7 @@ invoke('task_input', { taskId, data: number[] }) -> void   // Telnet dan SSH: by
 invoke('task_resize', { taskId, cols, rows }) -> void      // Telnet (NAWS) dan SSH (window-change)
 ```
 
-`kind`: `ping | traceroute | dns | portscan | whois | telnet | ssh | lanscan | httpbench | speedtest` (`httpbench` hanya desktop; di iOS/Android tugas langsung selesai dengan galat). Hanya satu `httpbench` dan satu `speedtest` boleh berjalan per aplikasi; `task_start` kedua ditolak. Di Recent Tasks, `params.url` dan `target` disimpan tanpa `user:password@`, dan header `Authorization`, `Proxy-Authorization`, `Cookie`, serta header yang namanya memuat token/secret/api-key/apikey/password dibuang. Untuk `speedtest`, `user:password@` dibuang dari `downloadUrl`, `uploadUrl`, `pingUrl`, dan `target`; URL dan host lainnya tetap disimpan agar bisa dijalankan ulang walau profil servernya sudah dihapus.
+`kind`: `ping | traceroute | dns | portscan | whois | telnet | ssh | lanscan | httpbench | speedtest | wifi` (`httpbench` hanya desktop; di iOS/Android tugas langsung selesai dengan galat. `wifi` hanya macOS, Windows, dan Android; di platform lain tugas selesai dengan galat). Hanya satu `httpbench` dan satu `speedtest` boleh berjalan per aplikasi; `task_start` kedua ditolak. Di Recent Tasks, `params.url` dan `target` disimpan tanpa `user:password@`, dan header `Authorization`, `Proxy-Authorization`, `Cookie`, serta header yang namanya memuat token/secret/api-key/apikey/password dibuang. Untuk `speedtest`, `user:password@` dibuang dari `downloadUrl`, `uploadUrl`, `pingUrl`, dan `target`; URL dan host lainnya tetap disimpan agar bisa dijalankan ulang walau profil servernya sudah dihapus.
 `target`: teks bebas untuk Recent Tasks (biasanya host).
 
 ### TaskEvent (`type` sebagai tag)
@@ -39,13 +39,45 @@ invoke('task_resize', { taskId, cols, rows }) -> void      // Telnet (NAWS) dan 
 | telnet | `host, port, timeoutMs, cols, rows` | (tidak ada; pakai event `output`) | `bytesIn, bytesOut, durationMs` |
 | ssh | `host, port (22), username, auth: { method: password/key/saved, password?, privateKey? (teks OpenSSH/PEM), passphrase?, credentialId? }, timeoutMs, cols, rows, keepaliveSec (0 = mati)` | (tidak ada; pakai event `output`) | `ip, port, username, authMethod, hostKeyFingerprint, serverVersion?, bytesIn, bytesOut, durationMs` |
 | lanscan | `cidr? (kosong = otomatis), timeoutMs, concurrency, mdns` | `ip, hostname?, mac?, rttMs?, sources: string[], services: string[], isSelf` (upsert per `ip`: host yang sama bisa dikirim ulang saat nama, MAC, atau layanan mDNS diketahui) | `subnet, scanned, found, elapsedMs, interceptedPorts` (port yang dijawab perangkat di jalur atas nama semua alamat; alamat yang hanya menjawab di port itu tidak dihitung aktif maupun `scanned`) |
+| wifi | `count (1 = sekali, 0 = terus sampai Stop), intervalSec` (jarak antar-awal scan; dinaikkan ke minimum platform: 5 detik di desktop, 30 detik di Android) | satu per putaran scan, lihat [Wi-Fi Analyzer](#wi-fi-analyzer) (Recent Tasks hanya menyimpan putaran terakhir) | `rounds, networks, connected: { ssid, band, channel, widthMhz } \| null, overlaps` (jaringan yang menimpa jaringan Anda dengan tingkat `high`/`medium`) |
 | httpbench | `url, method, headers (satu "Nama: nilai" per baris), body, connections (1-64), durationSec (1-30), timeoutMs, insecure` - di luar batas ditolak dengan galat `invalid parameters` | satu per detik (yang terakhir bisa lebih pendek): `t, rps, requests, errors, p50Ms?, p99Ms?`; juga event `progress` (`done`/`total` dalam ms) | `url, ip, connections, durationMs, requests, rps, bodyBytes, bytesPerSec, latency: { avgMs, stdevMs, maxMs, p50Ms, p75Ms, p90Ms, p99Ms } \| null, statusCodes: { code, count }[], non2xx, errors: { connect, timeout, read, total }` |
 | speedtest | `protocol: http/iperf3, server` (label profil), `downloadUrl, uploadUrl` (kosong = upload dilewati), `pingUrl` (kosong = ICMP ke host download, bila tidak bisa: waktu sambung TCP), `insecure` (http), `host, port` (iperf3, bawaan 5201), `ping, download, upload` (minimal satu), `streams` (1-16), `durationSec` (1-30 per arah), `maxMb` (batas data per arah dalam 10^6 byte, 0 = tanpa batas, maks 100000) - di luar batas ditolak dengan galat `invalid parameters` | ping: `phase: ping, seq, rttMs?` (satu per probe); download/upload tiap 250 ms: `phase: download/upload, t` (detik sejak fase mulai), `mbps` (250 ms terakhir), `bytes` (kumulatif per fase), `warmup` (sampel belum dihitung); juga event `progress` (`done`/`total` dalam ms untuk fase download dan upload) | `protocol, server, host, ip, ping: { method: http/icmp/tcp, sent, received, minMs?, avgMs?, maxMs?, jitterMs? } \| null, download, upload: { mbps? (null = tidak terukur), bytes, durationMs, streams, retransmits?, error? } \| null` (null = tidak dijalankan), `bytesTotal` |
+
+### Wi-Fi Analyzer
+
+Tujuannya melihat jaringan Wi-Fi mana yang saling tumpang tindih. Pemindaian bergantung platform (macOS CoreWLAN, Windows Native Wifi, Android `WifiManager` lewat plugin Kotlin `WifiScanPlugin`); semua hitungan sesudahnya ada di `crates/netkit/src/wifi/` dan diuji unit.
+
+`item.data` (satu per putaran):
+
+| field | isi |
+|---|---|
+| `round`, `at` | nomor putaran (mulai 1), waktu (ms epoch) |
+| `stale` | Android menolak scan baru (batas 4 scan per 2 menit); data dari scan sebelumnya |
+| `namesHidden` | sistem menyembunyikan nama dan BSSID (macOS tanpa izin Lokasi); analisis saluran tetap berlaku |
+| `networks` | `id, ssid?, bssid?, rssiDbm, band ("2.4"/"5"/"6"), channel (saluran utama), widthMhz, centerMhz, lowMhz, highMhz, security?, generation? (4-7), connected, missed, cochannel, overlapping` |
+| `analysis` | `connectedId?, overlaps: { id, kind: cochannel/overlap, overlapMhz, severity: high/medium/low, sameSsid }[], channels: { band, channel, widthMhz, lowMhz, highMhz, aps, loadDbm?, dfs, current, best, bestDfs }[]` |
+
+Aturan:
+- `id` = BSSID (huruf kecil) bila ada; tanpa BSSID, `ssid@MHz` atau nomor urut. Jaringan yang tidak terlihat lagi tetap dikirim paling lama 3 putaran dengan `missed` 1-3 dan tidak ikut analisis.
+- Saluran utama 2.4 GHz diambil dari DS Parameter Set (atau HT Operation) bila selisihnya paling banyak 4 dari frekuensi yang dilaporkan, karena beacon bisa tertangkap di saluran tetangga (Windows melaporkan frekuensi saat beacon diterima). Sinyal dibatasi ke -120..0 dBm.
+- Lebar dan pusat kanal: nilai dari sistem bila ada (Android `channelWidth`/`centerFreq0`), lalu information element (HT Operation untuk 40 MHz di 2.4 GHz, VHT Operation untuk 80/160 MHz termasuk CCFS2 di HT Operation untuk AP extended NSS bandwidth, HE 6 GHz Operation, EHT Operation untuk 320 MHz; 80+80 MHz tampil sebagai segmen 80 MHz yang memuat saluran utama), lalu blok standar 802.11 untuk lebar yang dilaporkan, lalu 20 MHz. Rentang yang tidak memuat saluran utama atau keluar dari batas band dibuang. `lowMhz`/`highMhz` = pusat ± lebar/2.
+- Nama lain dari radio yang sama (mis. jaringan tamu di router yang sama: rentang kanal sama, BSSID hanya beda di bit rendah atau bit locally administered) tidak dihitung sebagai gangguan: tidak masuk `overlaps`, hitungan per jaringan, maupun beban saluran.
+- Dua jaringan tumpang tindih bila rentangnya beririsan lebih dari 0 MHz di band yang sama. `cochannel`: saluran utama sama (saling mendengar dan bergiliran memakai udara); `overlap`: saluran utama berbeda tetapi spektrumnya beririsan (derau dan tabrakan, misalnya saluran 1 dan 3, atau kanal 80 MHz yang menimpa saluran 44). `severity` dari kuat sinyal jaringan lain: `high` >= -67 dBm, `medium` >= -80 dBm, selain itu `low`. `overlaps` dihitung terhadap jaringan yang tersambung, urut tingkat lalu sinyal. `cochannel`/`overlapping` per jaringan menghitung jaringan lain di putaran ini yang sinyalnya >= -80 dBm.
+- Jaringan tersambung dicocokkan lewat BSSID, lalu nama dan saluran, lalu saluran dan sinyal terdekat (macOS tanpa izin Lokasi). Windows hanya memberi nomor saluran dan kualitas sinyal untuk link; keduanya dipakai bila BSSID link tidak ada di daftar (mis. alamat multi-link Wi-Fi 7).
+- Rating saluran: 2.4 GHz selalu 20 MHz di saluran 1, 6, 11; 5 dan 6 GHz memakai lebar jaringan tersambung di band itu (paling lebar 160), atau 80 MHz. Kandidat 5 GHz mengikuti blok standar (80 MHz: 36, 52, 100, 116, 132, 149); 6 GHz 20 MHz memakai saluran PSC (5, 21, ...). Band hanya dinilai bila ada jaringan di sana atau Anda tersambung di sana. `loadDbm` = 10·log10 dari jumlah daya (mW) tiap jaringan lain yang beririsan, dikali porsi kanalnya yang jatuh di kandidat; `null` = kosong. Jaringan Anda sendiri tidak dihitung. `best` = kandidat non-DFS paling sepi (seri: lebih sedikit jaringan, lalu tetap di saluran sekarang); `bestDfs` = kandidat DFS yang lebih sepi dari `best`. Bila semua kandidat DFS (5 GHz 160 MHz), `best` = DFS yang paling sepi. DFS = 5 GHz saluran 52-144.
+
+Galat diawali kode agar UI bisa memberi petunjuk dan tombol pengaturan: `location-permission:` (izin lokasi aplikasi ditolak; Android butuh lokasi presisi), `location-off:` (Lokasi mati; di Windows termasuk "Let desktop apps access your location"), `wifi-off:`, `no-adapter:`. Saat memantau, kegagalan satu putaran hanya dicatat di log; tiga kali berturut-turut menghentikan tugas.
+
+```
+invoke('wifi_open_settings', { page: 'location' | 'app' }) -> void
+```
+
+Desktop: keduanya membuka pengaturan privasi Lokasi (Windows `ms-settings:privacy-location`, macOS Privacy & Security > Location Services). Android: `location` membuka pengaturan Lokasi, `app` membuka info aplikasi (untuk izin yang sudah ditolak permanen). macOS meminta izin Lokasi (`CLLocationManager`) saat tugas `wifi` pertama dimulai; scan pertama itu masih tanpa nama, scan berikutnya setelah izin diberi menampilkan nama. Android meminta izin lokasi presisi saat scan pertama, bukan saat aplikasi dibuka. Lokasi perangkat tidak pernah dibaca; izin itu hanya membuka daftar Wi-Fi.
 
 ## Data lokal
 
 ```
-invoke('net_info') -> { interfaces: { name, ip, prefix, cidr }[], platform, capabilities: { icmp, arp, traceroute, httpbench } }
+invoke('net_info') -> { interfaces: { name, ip, prefix, cidr }[], platform, capabilities: { icmp, arp, traceroute, httpbench, wifi } }
 invoke('servers_list') -> Server[]
 invoke('server_save', { server }) -> Server          // id kosong = baru
 invoke('server_delete', { id }) -> void
