@@ -270,16 +270,19 @@ function buildToolReport(input: ReportInput): Report {
       const last = items[items.length - 1]
       const s = input.summary as WifiSummary | null
       const networks = last?.networks ?? []
-      const connectedId = last?.analysis.connectedId
+      const connectedId = last?.analysis?.connectedId
       const me = networks.find((n) => (connectedId ? n.id === connectedId : n.connected)) ?? null
       const mine = me ?? s?.connected ?? null
       const name = (ssid: string | null) => ssid || t('wifi.hidden')
-      const channels = last?.analysis.channels ?? []
+      const channels = last?.analysis?.channels ?? []
+      const overlaps = last?.analysis?.overlaps ?? []
+      // Networks not seen this round are stale; `summary.networks` leaves them out too.
+      const seen = networks.filter((n) => n.missed === 0)
       const lines: string[] = []
-      if (last?.analysis.overlaps.length) {
+      if (overlaps.length) {
         const byId = new Map(networks.map((n) => [n.id, n]))
         lines.push(`${t('wifi.report.overlaps')}:`)
-        for (const o of last.analysis.overlaps) {
+        for (const o of overlaps) {
           const n = byId.get(o.id)
           if (!n) continue
           lines.push(
@@ -313,7 +316,7 @@ function buildToolReport(input: ReportInput): Report {
         ...base,
         summary: last
           ? [
-              [t('wifi.report.networks'), String(networks.length)],
+              [t('wifi.report.networks'), String(seen.length)],
               [t('wifi.report.round'), String(s?.rounds ?? last.round)],
               [
                 t('wifi.report.yours'),
@@ -325,7 +328,7 @@ function buildToolReport(input: ReportInput): Report {
                 ? [
                     [
                       t('wifi.report.strong'),
-                      String(s?.overlaps ?? last.analysis.overlaps.filter((o) => o.severity !== 'low').length),
+                      String(s?.overlaps ?? overlaps.filter((o) => o.severity !== 'low').length),
                     ] as [string, string],
                   ]
                 : []),
@@ -343,7 +346,7 @@ function buildToolReport(input: ReportInput): Report {
           t('wifi.col.cochannel'),
           t('wifi.col.overlapping'),
         ],
-        rows: [...networks]
+        rows: [...seen]
           .sort((a, b) => b.rssiDbm - a.rssiDbm)
           .map((n) => [
             name(n.ssid),

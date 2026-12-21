@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { NativeSelect } from '@/components/ui/native-select'
 import type { WifiNetwork } from '@/lib/ipc'
-import { bandLabel, intersects, seriesColor } from '@/lib/wifi'
+import { bandLabel, overlappingWith, seriesColor } from '@/lib/wifi'
 
 /** Every network of the latest round: table on wide screens, stacked rows on phones. */
 const props = defineProps<{
@@ -77,7 +77,7 @@ const sorted = computed(() => {
 const selected = computed(() => props.networks.find((n) => n.id === props.selectedId) ?? null)
 const overlapping = computed(() => {
   const s = selected.value
-  return s ? props.networks.filter((n) => intersects(s, n)).sort((a, b) => b.rssiDbm - a.rssiDbm) : []
+  return s ? overlappingWith(s, props.networks) : []
 })
 const overlappingIds = computed(() => new Set(overlapping.value.map((n) => n.id)))
 /** With a selection, rows it does not touch step back (colour, not opacity: text stays readable). */

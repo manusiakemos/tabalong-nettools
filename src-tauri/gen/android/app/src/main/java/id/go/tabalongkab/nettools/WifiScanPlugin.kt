@@ -121,6 +121,8 @@ class WifiScanPlugin(private val activity: Activity) : Plugin(activity) {
           invoke.resolve(payload(stale))
         } catch (e: SecurityException) {
           invoke.reject("location-permission: ${e.message}")
+        } catch (e: Exception) {
+          invoke.reject("Wi-Fi scan failed: ${e.message}")
         }
       }
     }

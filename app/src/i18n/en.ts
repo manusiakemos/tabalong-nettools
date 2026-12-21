@@ -627,6 +627,7 @@ const en: typeof id = {
       locationPermission: {
         title: 'Location permission is missing',
         body: 'The operating system only lists Wi-Fi networks to apps that have location permission. Allow it, then scan again.',
+        android: 'Android needs the precise location: open App info, then Permissions, Location, and turn on "Use precise location".',
       },
       locationOff: {
         title: 'Location services are off',

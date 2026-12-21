@@ -194,7 +194,8 @@ export function useTask<K extends TaskKind>(kind: K): TaskState<K> {
           extra.onProgress?.(p)
         },
         onLog: (m) => {
-          logs.value = [...logs.value, m]
+          // Wi-Fi monitoring can report the same problem every round.
+          if (kind !== 'wifi' || logs.value[logs.value.length - 1] !== m) logs.value = [...logs.value, m]
           extra.onLog?.(m)
         },
         onOutput: (b) => extra.onOutput?.(b),

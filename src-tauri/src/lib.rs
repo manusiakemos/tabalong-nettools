@@ -118,7 +118,12 @@ impl Collector {
                     self.truncated = true;
                 }
             }
-            TaskEvent::Log { message } => self.logs.push(message.clone()),
+            TaskEvent::Log { message } => {
+                // Long Wi-Fi monitoring repeats the same failure; store it once in a row.
+                if kind != ToolKind::Wifi || self.logs.last() != Some(message) {
+                    self.logs.push(message.clone());
+                }
+            }
             TaskEvent::Output { data } => {
                 let room = MAX_OUTPUT.saturating_sub(self.output.len());
                 self.output.extend_from_slice(&data[..data.len().min(room)]);

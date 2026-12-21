@@ -625,6 +625,7 @@ export default {
       locationPermission: {
         title: 'Izin lokasi belum diberikan',
         body: 'Sistem operasi hanya memberikan daftar jaringan Wi-Fi kepada aplikasi yang punya izin lokasi. Izinkan, lalu pindai lagi.',
+        android: 'Di Android harus lokasi akurat: buka Info aplikasi, pilih Izin, Lokasi, lalu aktifkan "Gunakan lokasi akurat" (Use precise location).',
       },
       locationOff: {
         title: 'Layanan lokasi mati',

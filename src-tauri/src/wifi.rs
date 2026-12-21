@@ -57,9 +57,14 @@ mod android {
     pub fn init() -> TauriPlugin<Wry> {
         tauri::plugin::Builder::<Wry>::new("wifiscan")
             .setup(|app, api| {
-                let handle = api.register_android_plugin("id.go.tabalongkab.nettools", "WifiScanPlugin")?;
-                netkit::wifi::set_scanner(Arc::new(AndroidScanner(handle.clone())));
-                app.manage(Plugin(handle));
+                // A failure only leaves Wi-Fi unsupported; an error here would stop the app.
+                match api.register_android_plugin("id.go.tabalongkab.nettools", "WifiScanPlugin") {
+                    Ok(handle) => {
+                        netkit::wifi::set_scanner(Arc::new(AndroidScanner(handle.clone())));
+                        app.manage(Plugin(handle));
+                    }
+                    Err(e) => eprintln!("Wi-Fi scanner plugin not registered: {e}"),
+                }
                 Ok(())
             })
             .build()
@@ -108,7 +113,10 @@ pub async fn wifi_open_settings(app: AppHandle, page: String) -> Result<(), Stri
 async fn open_settings(app: AppHandle, page: String) -> Result<(), String> {
     use tauri::Manager;
 
-    app.state::<android::Plugin>()
+    let plugin = app
+        .try_state::<android::Plugin>()
+        .ok_or_else(|| "Wi-Fi Analyzer is not available".to_string())?;
+    plugin
         .0
         .run_mobile_plugin_async::<()>("openSettings", serde_json::json!({ "page": page }))
         .await
@@ -127,11 +135,16 @@ async fn open_settings(_app: AppHandle, _page: String) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 async fn open_settings(_app: AppHandle, _page: String) -> Result<(), String> {
-    std::process::Command::new("open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")
-        .spawn()
-        .map(drop)
-        .map_err(|e| e.to_string())
+    // Waiting for `open` reaps it; a spawned child would stay a zombie.
+    tauri::async_runtime::spawn_blocking(|| {
+        std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")
+            .status()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map(drop)
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(not(any(target_os = "android", target_os = "macos", windows)))]

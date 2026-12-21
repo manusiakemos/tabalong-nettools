@@ -11,16 +11,15 @@ import WifiNotice from '@/components/results/WifiNotice.vue'
 import WifiResults from '@/components/results/WifiResults.vue'
 import { useTask } from '@/composables/useTask'
 import { useToolQuery } from '@/composables/useToolQuery'
-import { currentPlatform } from '@/lib/platform'
+import { isAndroid } from '@/lib/platform'
 import { useNetStore } from '@/stores/net'
 
 const { t } = useI18n()
 const task = useTask('wifi')
 const net = useNetStore()
 
-const os = currentPlatform()
 // Android allows four scans in two minutes, so its shortest interval is 30 s.
-const android = os ? os === 'android' : /Android/i.test(navigator.userAgent)
+const android = isAndroid()
 const intervals = android ? [30, 60, 120] : [5, 10, 30, 60]
 
 type Mode = 'once' | 'monitor'

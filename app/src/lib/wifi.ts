@@ -36,6 +36,11 @@ export function intersects(a: WifiNetwork, b: WifiNetwork): boolean {
   return a.id !== b.id && a.band === b.band && a.lowMhz < b.highMhz && b.lowMhz < a.highMhz
 }
 
+/** Networks seen this round that share spectrum with `n`, strongest first. */
+export function overlappingWith(n: WifiNetwork, networks: WifiNetwork[]): WifiNetwork[] {
+  return networks.filter((x) => x.missed === 0 && intersects(n, x)).sort((a, b) => b.rssiDbm - a.rssiDbm)
+}
+
 /** The same SSID keeps the same colour across rounds, the graph and the lists (see style.css). */
 export function seriesColor(n: Pick<WifiNetwork, 'id' | 'ssid'>): string {
   const key = n.ssid || n.id

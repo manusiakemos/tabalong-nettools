@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { SegmentedButtons } from '@/components/ui/segmented'
 import { wifiOpenSettings, type WifiBand, type WifiItem } from '@/lib/ipc'
 import { errorMessage, fmtDateTime } from '@/lib/format'
-import { WIFI_BANDS, bandLabel, intersects } from '@/lib/wifi'
+import { WIFI_BANDS, bandLabel, overlappingWith } from '@/lib/wifi'
 import { useUiStore } from '@/stores/ui'
 
 /** Shows the latest scan round; earlier rounds are not kept. */
@@ -23,7 +23,7 @@ const ui = useUiStore()
 const latest = computed(() => props.items[props.items.length - 1] ?? null)
 const networks = computed(() => latest.value?.networks ?? [])
 const connected = computed(() => {
-  const id = latest.value?.analysis.connectedId
+  const id = latest.value?.analysis?.connectedId
   return networks.value.find((n) => (id ? n.id === id : n.connected)) ?? null
 })
 
@@ -59,7 +59,7 @@ function select(id: string | null) {
 
 const selectedOverlaps = computed(() => {
   const s = selected.value
-  return s ? networks.value.filter((n) => intersects(s, n)).sort((a, b) => b.rssiDbm - a.rssiDbm) : []
+  return s ? overlappingWith(s, networks.value) : []
 })
 const name = (ssid: string | null) => ssid || t('wifi.hidden')
 
@@ -105,7 +105,7 @@ async function openLocationSettings() {
 
           <p class="flex flex-wrap gap-x-3 px-4 pt-3 font-mono text-xs text-on-surface-variant tabular">
             <span>{{ t('wifi.round', { n: latest.round }) }}</span>
-            <span>{{ fmtDateTime(latest.at) }}</span>
+            <span v-if="latest.at">{{ fmtDateTime(latest.at) }}</span>
             <span v-if="running && monitorSec">{{ t('wifi.everyN', { n: monitorSec }) }}</span>
           </p>
 
@@ -149,12 +149,12 @@ async function openLocationSettings() {
       <div class="grid grid-cols-1 items-start gap-4 expanded:grid-cols-2">
         <WifiYourNetwork
           :connected="connected"
-          :overlaps="latest.analysis.overlaps"
+          :overlaps="latest.analysis?.overlaps ?? []"
           :networks="networks"
           :selected-id="selectedId"
           @select="select"
         />
-        <WifiChannelRatings :channels="latest.analysis.channels" :connected="connected" :band="band" />
+        <WifiChannelRatings :channels="latest.analysis?.channels ?? []" :connected="connected" :band="band" />
       </div>
 
       <WifiNetworkList

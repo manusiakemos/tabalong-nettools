@@ -199,9 +199,16 @@ fn channel_span(raw: &RawBss, band: Band, primary: u32, primary_mhz: u32, info: 
         .width_center(band, primary)
         .map(|(w, c)| (w, channel_mhz(band, c)))
         .filter(|&(w, c)| fits(w, c));
+    // A reported center must sit on the standard block (e.g. not the 80 MHz
+    // segment center of a 160 MHz channel). 320 MHz has two plans, 2.4 GHz none.
+    let aligned = |width: u32, center: u32| {
+        band == Band::G2
+            || width == 320
+            || block_center(band, primary, width, None).is_none_or(|c| channel_mhz(band, c) == center)
+    };
     match raw.width_mhz.filter(|&w| w > 20) {
         Some(width) => {
-            if let Some(center) = raw.center_mhz.filter(|&c| fits(width, c)) {
+            if let Some(center) = raw.center_mhz.filter(|&c| fits(width, c) && aligned(width, c)) {
                 return (width, center);
             }
             if let Some((w, c)) = from_ie
@@ -400,6 +407,17 @@ mod tests {
             ..raw(5180, -60)
         });
         assert_eq!((n.low_mhz, n.high_mhz), (5170, 5250));
+    }
+
+    #[test]
+    fn os_center_off_the_standard_block_is_replaced() {
+        // 160 MHz on channel 52 reported with the 80 MHz segment center (58).
+        let n = one(RawBss {
+            width_mhz: Some(160),
+            center_mhz: Some(5290),
+            ..raw(5260, -60)
+        });
+        assert_eq!((n.center_mhz, n.low_mhz, n.high_mhz), (5250, 5170, 5330));
     }
 
     #[test]
