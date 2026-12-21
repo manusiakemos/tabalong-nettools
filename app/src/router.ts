@@ -53,6 +53,12 @@ const routes: RouteRecordRaw[] = [
     // Desktop only: on mobile the tool is not listed and the route goes home.
     beforeEnter: () => (isDesktop() ? true : { path: '/' }),
   },
+  {
+    path: '/speedtest',
+    name: 'speedtest',
+    component: () => import('./views/SpeedtestView.vue'),
+    meta: { title: 'tools.speedtest.name', parent: '/' },
+  },
   { path: '/servers', name: 'servers', component: () => import('./views/ServersView.vue'), meta: { title: 'nav.servers', parent: '/' } },
   { path: '/ai', name: 'ai', component: () => import('./views/AiView.vue'), meta: { title: 'nav.ai', parent: '/' } },
   { path: '/tasks', name: 'tasks', component: () => import('./views/TasksView.vue'), meta: { title: 'nav.tasks', parent: '/' } },

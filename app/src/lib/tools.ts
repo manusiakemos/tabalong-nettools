@@ -1,5 +1,5 @@
 import type { Component } from 'vue'
-import { Activity, FileSearch, Gauge, Globe, History, KeyRound, Network, Radar, Route, Server, Settings, Sparkles, SquareTerminal, Wifi } from 'lucide-vue-next'
+import { Activity, CircleGauge, FileSearch, Gauge, Globe, History, KeyRound, Network, Radar, Route, Server, Settings, Sparkles, SquareTerminal, Wifi } from 'lucide-vue-next'
 import type { TaskKind } from './ipc'
 import { currentPlatform, isDesktop, type Platform } from './platform'
 
@@ -29,6 +29,7 @@ const ALL_TOOLS: ToolMeta[] = [
   // iOS has no public scan API and Linux has no backend.
   { kind: 'wifi', route: 'wifi', path: '/wifi', icon: Wifi, platforms: ['macos', 'windows', 'android'] },
   { kind: 'httpbench', route: 'httpbench', path: '/httpbench', icon: Gauge, usesPort: true, desktopOnly: true },
+  { kind: 'speedtest', route: 'speedtest', path: '/speedtest', icon: CircleGauge },
 ]
 
 const os = currentPlatform()

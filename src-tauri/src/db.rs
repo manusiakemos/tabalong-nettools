@@ -30,6 +30,8 @@ pub const SETTING_KEYS: &[&str] = &[
     "aiActive",
     "aiConsent",
     "aiSshMode",
+    "speedtestServers",
+    "speedtestActive",
 ];
 
 const SCHEMA: &str = r#"

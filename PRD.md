@@ -55,13 +55,13 @@ Alat diagnostik jaringan seperti iNetTools Pro adalah aplikasi pihak ketiga dan 
 
 ## Lingkup
 
-Versi 1 mencakup sembilan modul alat jaringan dan penyimpanan lokal.
+Versi 1 mencakup sepuluh modul alat jaringan dan penyimpanan lokal.
 
 | Kategori | Isi |
 |---|---|
-| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, SSH dan SFTP, LAN Scan, HTTP Benchmark (khusus desktop), Wi-Fi Analyzer (macOS, Windows, Android), My Server List, Recent Tasks; bendera negara IP; pembaruan otomatis desktop; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
+| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, SSH dan SFTP, LAN Scan, HTTP Benchmark (khusus desktop), Speed Test ke server milik pengguna (HTTP/LibreSpeed atau iperf3), Wi-Fi Analyzer (macOS, Windows, Android), My Server List, Recent Tasks; bendera negara IP; pembaruan otomatis desktop; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
 | Ditunda (v1.x) | SNMP, enkripsi database lokal (SQLCipher), port forwarding SSH |
-| Di luar lingkup | Server Monitor dan notifikasi status server; login SSO, preset server Pemkab, dan sinkron daftar server; backend; Speed Test; pemindaian jaringan milik pihak lain tanpa izin; serangan atau pengujian penetrasi otomatis; packet capture; VPN |
+| Di luar lingkup | Server Monitor dan notifikasi status server; login SSO, preset server Pemkab, dan sinkron daftar server; backend; server Speed Test bawaan; pemindaian jaringan milik pihak lain tanpa izin; serangan atau pengujian penetrasi otomatis; packet capture; VPN |
 
 Ketentuan penggunaan: Port Scan dan LAN Scan hanya untuk jaringan dan server yang dimiliki pengguna atau diizinkan pemiliknya. Aplikasi menampilkan peringatan ini saat pertama kali dipakai.
 
@@ -80,6 +80,7 @@ Setiap modul berjalan sebagai tugas (task) yang bisa dibatalkan, hasilnya tampil
 | Telnet | Koneksi TCP interaktif ke host dan port (bawaan 23) dengan terminal bergaya xterm; negosiasi opsi Telnet dasar; juga berfungsi sebagai uji koneksi port mentah | Input dan output waktu nyata; salin dan tempel; peringatan bahwa Telnet tidak terenkripsi muncul sebelum terhubung; sesi bisa disimpan ke log |
 | SSH dan SFTP | Shell interaktif lewat SSH (password atau private key ed25519/ECDSA/RSA dengan passphrase) dengan terminal xterm, plus penjelajah berkas SFTP di koneksi yang sama: telusuri, unggah, unduh, ganti nama, hapus, buat folder | Host key diverifikasi (SHA-256) dan disimpan sebagai host dikenal; host key yang berubah memunculkan peringatan keras; kredensial bisa disimpan di keychain OS dan tidak pernah masuk database atau riwayat; transfer menampilkan progres dan bisa dibatalkan |
 | HTTP Benchmark (khusus desktop) | Uji beban HTTP/HTTPS seperti wrk: sejumlah koneksi keep-alive mengirim permintaan terus-menerus selama durasi tertentu; metode, header, dan body bisa diatur; opsi abaikan sertifikat TLS | Batas keras di Rust: maksimal 64 koneksi dan 30 detik per uji; konfirmasi kepemilikan server setiap kali mulai; tampil permintaan/detik per detik, latensi rata-rata, simpangan baku, maks, p50/p75/p90/p99, jumlah per kode status, dan galat per jenis; tidak tampil dan tidak dikompilasi di iOS dan Android |
+| Speed Test | Ping, jitter, kecepatan download dan upload ke server yang dikelola pengguna: LibreSpeed atau server web biasa (URL download, upload, ping) dan server iperf3 (TCP); profil server disimpan lokal, tanpa server bawaan | Jalan di desktop, iOS, dan Android; batas keras di Rust 16 stream dan 30 detik per arah; batas data per arah opsional untuk data seluler; kecepatan tampil tiap 250 ms; pemanasan TCP tidak dihitung (HTTP); fase yang gagal tidak menghentikan fase lain; hanya satu uji berjalan sekaligus |
 | LAN Scan | Temukan perangkat aktif di subnet saat ini lewat ping sweep dan mDNS; tampilkan IP, nama host, dan MAC bila platform mengizinkan | Minta izin jaringan lokal di iOS; subnet terdeteksi otomatis |
 | Wi-Fi Analyzer (macOS, Windows, Android) | Pindai access point di sekitar dan tunjukkan mana yang tumpang tindih: grafik saluran per band (2.4, 5, 6 GHz) dengan lebar kanal sebenarnya, daftar jaringan yang menimpa jaringan yang sedang tersambung (saluran sama atau tumpang tindih sebagian, dengan tingkat berdasarkan kuat sinyal), rating saluran dan saran saluran paling sepi; scan sekali atau pantau terus | Lebar dan pusat kanal dibaca dari information element (HT/VHT/HE/EHT); izin Lokasi diminta oleh sistem operasi untuk daftar Wi-Fi dan hanya dipakai di perangkat; tidak ada di iOS (tanpa API publik) |
 | My Server List | Simpan server (nama, host, port, grup, catatan, tag); impor dan ekspor CSV atau JSON; jalankan semua alat dari satu entri | Data tersimpan lokal; urutan dan grup bisa diubah |
@@ -223,7 +224,8 @@ Keputusan berasal dari Hafiz; asumsi dibuat agar rencana lengkap dan bisa diubah
 |---|---|---|
 | Nama aplikasi | Tabalong NetTools | Keputusan |
 | Server Monitor | Dihapus dari produk; tanpa pemantauan dan notifikasi | Keputusan |
-| Fitur internal Pemkab | Login SSO, preset server Pemkab, backend, dan Speed Test dihapus; aplikasi murni alat publik | Keputusan |
+| Fitur internal Pemkab | Login SSO, preset server Pemkab, dan backend dihapus; aplikasi murni alat publik | Keputusan |
+| Speed Test | Masuk di semua platform dengan endpoint dari pengguna (LibreSpeed, URL HTTP sendiri, atau iperf3); tidak ada server bawaan agar tidak ada aliran data baru ke pihak ketiga | Keputusan |
 | Stack UI | Vue 3 + Vite tanpa Nuxt | Keputusan |
 | Penyimpanan lokal | SQLite biasa di v1; SQLCipher ditunda ke v1.x | Keputusan |
 | Bendera negara IP | Lewat API online api.country.is (bukan database offline), dengan sakelar untuk mematikannya | Keputusan |

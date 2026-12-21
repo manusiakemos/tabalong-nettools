@@ -27,6 +27,7 @@ const keepAlive = [
   'LanscanView',
   'WifiView',
   'HttpbenchView',
+  'SpeedtestView',
   'ServersView',
   'TasksView',
   'AiView',
