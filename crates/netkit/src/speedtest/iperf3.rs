@@ -112,7 +112,7 @@ fn test_params(dir: Direction, limits: &Limits) -> Value {
 
 fn server_error(i_errno: i32, errno: i32) -> String {
     let what = match i_errno {
-        5 => "the test is longer than this server allows",
+        5 | 37 => "the test is longer than this server allows",
         6 => "this server does not allow that many parallel streams",
         7 => "the block size is too large for this server",
         121 => "the server is busy running another test; try again later",
@@ -138,12 +138,25 @@ async fn connect(addr: SocketAddr, cancel: &CancellationToken) -> Step<(TcpStrea
     }
 }
 
-async fn read_exact_or_cancel(ctrl: &mut TcpStream, buf: &mut [u8], cancel: &CancellationToken) -> Step<()> {
+const CLOSED: &str = "the iperf3 server closed the connection";
+/// A busy `iperf3 -s` answers without reading our cookie and closes, so the
+/// connection is often reset before the answer can be read (always on Windows).
+const REFUSED: &str =
+    "the iperf3 server refused the test; it may be busy running another test (iperf3 serves one test at a time)";
+
+/// `closed` is the message when the connection is closed or reset.
+async fn read_exact_or_cancel(
+    ctrl: &mut TcpStream,
+    buf: &mut [u8],
+    cancel: &CancellationToken,
+    closed: &str,
+) -> Step<()> {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, UnexpectedEof};
     tokio::select! {
         r = tokio::time::timeout(STATE_TIMEOUT, ctrl.read_exact(buf)) => match r {
             Ok(Ok(_)) => Ok(()),
-            Ok(Err(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                Err(Fail::Msg("the iperf3 server closed the connection".into()))
+            Ok(Err(e)) if matches!(e.kind(), UnexpectedEof | ConnectionReset | ConnectionAborted) => {
+                Err(Fail::Msg(closed.into()))
             }
             Ok(Err(e)) => Err(e.into()),
             Err(_) => Err(Fail::Msg("the iperf3 server stopped answering".into())),
@@ -152,9 +165,9 @@ async fn read_exact_or_cancel(ctrl: &mut TcpStream, buf: &mut [u8], cancel: &Can
     }
 }
 
-async fn read_state(ctrl: &mut TcpStream, cancel: &CancellationToken) -> Step<i8> {
+async fn read_state(ctrl: &mut TcpStream, cancel: &CancellationToken, closed: &str) -> Step<i8> {
     let mut b = [0u8; 1];
-    read_exact_or_cancel(ctrl, &mut b, cancel).await?;
+    read_exact_or_cancel(ctrl, &mut b, cancel, closed).await?;
     Ok(b[0] as i8)
 }
 
@@ -168,13 +181,20 @@ async fn write_json(ctrl: &mut TcpStream, v: &Value) -> Step<()> {
 
 async fn read_json(ctrl: &mut TcpStream, cancel: &CancellationToken) -> Step<Value> {
     let mut len = [0u8; 4];
-    read_exact_or_cancel(ctrl, &mut len, cancel).await?;
+    read_exact_or_cancel(ctrl, &mut len[..1], cancel, CLOSED).await?;
+    // Any sane length starts with a zero byte; a server that gives up sends a
+    // state here instead.
+    let state = len[0] as i8;
+    if matches!(state, SERVER_ERROR | ACCESS_DENIED | SERVER_TERMINATE) {
+        return Err(Fail::Msg(state_error(ctrl, state).await));
+    }
+    read_exact_or_cancel(ctrl, &mut len[1..], cancel, CLOSED).await?;
     let len = u32::from_be_bytes(len) as usize;
     if len == 0 || len > MAX_RESULTS_JSON {
         return Err(Fail::Msg("the iperf3 server sent invalid results".into()));
     }
     let mut buf = vec![0u8; len];
-    read_exact_or_cancel(ctrl, &mut buf, cancel).await?;
+    read_exact_or_cancel(ctrl, &mut buf, cancel, CLOSED).await?;
     serde_json::from_slice(&buf).map_err(|_| Fail::Msg("the iperf3 server sent invalid results".into()))
 }
 
@@ -200,6 +220,10 @@ async fn state_error(ctrl: &mut TcpStream, state: i8) -> String {
 async fn send_data(mut s: TcpStream, meter: &Meter, count: &AtomicU64, seed: usize) {
     let mut i = seed;
     loop {
+        if meter.is_capped() {
+            // Keep the socket open until the caller ends the data phase.
+            std::future::pending::<()>().await;
+        }
         let block = payload_slice(i, BLOCK);
         i = i.wrapping_add(1);
         if s.write_all(&block).await.is_err() {
@@ -210,9 +234,14 @@ async fn send_data(mut s: TcpStream, meter: &Meter, count: &AtomicU64, seed: usi
     }
 }
 
-async fn receive_data(mut s: TcpStream, meter: &Meter, count: &AtomicU64) {
+async fn receive_data(mut s: TcpStream, meter: &Meter, count: &AtomicU64, ended: &CancellationToken) {
     let mut buf = vec![0u8; BLOCK];
     loop {
+        if meter.is_capped() {
+            // Read no more until TEST_END is due; then drain, so a server
+            // blocked on sending can still read it.
+            ended.cancelled().await;
+        }
         match s.read(&mut buf).await {
             Ok(0) | Err(_) => return,
             Ok(n) => {
@@ -332,7 +361,7 @@ async fn run_streams(
     ctx: &Ctx,
     progress: Progress,
 ) -> Step<Ran> {
-    let meter = Arc::new(Meter::new(data.len()));
+    let meter = Arc::new(Meter::new(data.len(), limits.cap));
     let counts: Vec<Arc<AtomicU64>> = data.iter().map(|_| Arc::new(AtomicU64::new(0))).collect();
     let senders_stop = ctx.cancel.child_token();
     let drain = ctx.cancel.child_token();
@@ -342,6 +371,7 @@ async fn run_streams(
         .enumerate()
         .map(|(i, (s, count))| {
             let meter = meter.clone();
+            let ended = senders_stop.clone();
             let stop = match dir {
                 Direction::Upload => senders_stop.clone(),
                 Direction::Download => drain.clone(),
@@ -353,7 +383,7 @@ async fn run_streams(
                     _ = async {
                         match dir {
                             Direction::Upload => send_data(s, &meter, &count, i * 3).await,
-                            Direction::Download => receive_data(s, &meter, &count).await,
+                            Direction::Download => receive_data(s, &meter, &count, &ended).await,
                         }
                     } => {}
                 }
@@ -412,8 +442,9 @@ async fn drive(
 ) -> Step<Ran> {
     let mut data = Vec::new();
     let mut ran: Option<Ran> = None;
+    let mut state = read_state(ctrl, &ctx.cancel, REFUSED).await?;
     loop {
-        match read_state(ctrl, &ctx.cancel).await? {
+        match state {
             PARAM_EXCHANGE => write_json(ctrl, &test_params(dir, limits)).await?,
             CREATE_STREAMS => {
                 for _ in 0..limits.streams {
@@ -445,6 +476,7 @@ async fn drive(
             IPERF_DONE => break,
             other => return Err(Fail::Msg(state_error(ctrl, other).await)),
         }
+        state = read_state(ctrl, &ctx.cancel, CLOSED).await?;
     }
     ran.ok_or_else(|| Fail::Msg("the iperf3 server ended before the test ran".into()))
 }
@@ -462,7 +494,9 @@ async fn session(
     rtts.push(rtt);
     let _ = ctrl.set_nodelay(true);
     let cookie = make_cookie();
-    ctrl.write_all(&cookie).await?;
+    // A failed write means the server already closed; reading its answer
+    // gives the better message.
+    let _ = ctrl.write_all(&cookie).await;
     match drive(&mut ctrl, &cookie, addr, dir, limits, ctx, progress, rtts).await {
         Ok(ran) => Ok(ran.finish(limits.streams).await),
         Err(Fail::Cancelled) => {

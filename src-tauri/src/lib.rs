@@ -158,7 +158,8 @@ async fn task_start(
     let started_at = db::now_ms();
     let (stored_target, stored_params) = match kind {
         ToolKind::Httpbench => (strip_userinfo(target.trim()), redact_httpbench(&params)),
-        ToolKind::Speedtest => (strip_userinfo(target.trim()), redact_speedtest(&params)),
+        // The Speed Test target is a profile label or a host, not a URL.
+        ToolKind::Speedtest => (target.trim().to_string(), redact_speedtest(&params)),
         ToolKind::Ssh => (target.trim().to_string(), ssh::redact_params(&params)),
         _ => (target.trim().to_string(), params.clone()),
     };

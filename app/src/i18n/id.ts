@@ -617,6 +617,7 @@ export default {
       pingUrl: 'URL ping',
       pingHint: 'Berkas kecil (GET). Kosongkan untuk ping ICMP ke host download.',
       urlInvalid: 'Alamat harus diawali http:// atau https://',
+      urlCredentials: 'URL tidak boleh memuat nama pengguna atau kata sandi',
       hostRequired: 'Isi host server.',
       hostInvalid: 'Isi nama host atau IP saja, tanpa http://, port, atau spasi.',
       insecure: 'Abaikan sertifikat TLS',

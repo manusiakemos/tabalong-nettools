@@ -619,6 +619,7 @@ const en: typeof id = {
       pingUrl: 'Ping URL',
       pingHint: 'A small file (GET). Leave empty to ICMP ping the download host.',
       urlInvalid: 'The address must start with http:// or https://',
+      urlCredentials: 'URLs must not contain a user name or password',
       hostRequired: 'Enter the server host.',
       hostInvalid: 'Enter a host name or IP only, without http://, port, or spaces.',
       insecure: 'Ignore TLS certificate',

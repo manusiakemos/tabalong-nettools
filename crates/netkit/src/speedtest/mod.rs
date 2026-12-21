@@ -19,6 +19,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use crate::icmp::{self, Probe, ReplyKind};
 use crate::util::{self, TcpOutcome, ms, round2};
@@ -271,18 +272,32 @@ struct Meter {
     bytes: AtomicU64,
     /// Streams still running.
     live: AtomicUsize,
+    /// Data cap in bytes.
+    cap: Option<u64>,
+    /// Fired once the total reaches the cap.
+    capped: CancellationToken,
 }
 
 impl Meter {
-    fn new(streams: usize) -> Self {
+    fn new(streams: usize, cap: Option<u64>) -> Self {
         Self {
             bytes: AtomicU64::new(0),
             live: AtomicUsize::new(streams),
+            cap,
+            capped: CancellationToken::new(),
         }
     }
 
     fn add(&self, n: usize) {
-        self.bytes.fetch_add(n as u64, Ordering::Relaxed);
+        let total = self.bytes.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
+        if self.cap.is_some_and(|c| total >= c) {
+            self.capped.cancel();
+        }
+    }
+
+    /// Streams must not read or write any more once this is true.
+    fn is_capped(&self) -> bool {
+        self.capped.is_cancelled()
     }
 
     fn bytes(&self) -> u64 {
@@ -349,12 +364,15 @@ async fn sample_loop<T>(
         tokio::select! {
             _ = ctx.cancel.cancelled() => break Stop::Done,
             _ = tokio::time::sleep_until(deadline) => break Stop::Done,
+            _ = meter.capped.cancelled() => break Stop::Done,
             v = &mut interrupt => break Stop::Interrupted(v),
             _ = tick.tick() => {
                 let now = Instant::now();
                 let bytes = meter.bytes();
                 let since = now.duration_since(started);
-                let in_warmup = mark.is_none() && since <= warmup;
+                // By the start of the window: the one straddling the boundary
+                // is still warm-up.
+                let in_warmup = last.0.duration_since(started) < warmup;
                 ctx.item(&RateSample {
                     phase: dir,
                     t: (since.as_secs_f64() * 1000.0).round() / 1000.0,
@@ -367,8 +385,9 @@ async fn sample_loop<T>(
                 }
                 last = (now, bytes);
                 let done = (since.as_millis() as u64).min(total_ms);
-                ctx.progress(progress.offset + done, progress.total, Some(total_ms - done));
-                if limits.cap.is_some_and(|c| bytes >= c) || meter.live.load(Ordering::Relaxed) == 0 {
+                let overall = progress.offset + done;
+                ctx.progress(overall, progress.total, Some(progress.total.saturating_sub(overall)));
+                if meter.live.load(Ordering::Relaxed) == 0 {
                     break Stop::Done;
                 }
             }

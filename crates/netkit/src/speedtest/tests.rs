@@ -86,6 +86,11 @@ async fn serve_http(mut s: TcpStream) {
             let _ = s
                 .write_all(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 .await;
+            // Linger like nginx: closing with unread data resets the
+            // connection, and Windows then discards the 413.
+            let _ = s.shutdown().await;
+            let drain = async { while matches!(s.read(&mut chunk).await, Ok(1..)) {} };
+            let _ = tokio::time::timeout(Duration::from_secs(2), drain).await;
             return;
         }
         let mut left = len;
@@ -258,6 +263,8 @@ async fn http_skips_upload_without_url_and_stops_at_cap() {
     assert!(s.upload.is_none());
     let dl = s.download.unwrap();
     assert!(dl.bytes >= 1_000_000, "{dl:?}");
+    // Only chunks already in flight may exceed the cap.
+    assert!(dl.bytes < 1_000_000 + 2 * 1024 * 1024, "{dl:?}");
     assert!(dl.duration_ms < 5000.0, "{dl:?}");
     assert!(logs(&events).iter().any(|l| l.contains("upload test is skipped")));
 }
@@ -278,6 +285,51 @@ async fn http_stops_quickly_when_cancelled() {
     let s = run(p, &ctx).await.unwrap();
     assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
     assert!(s.upload.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn http_ping_stops_quickly_when_the_server_is_silent() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((s, _)) = listener.accept().await {
+            held.push(s);
+        }
+    });
+    let (ctx, _) = ctx();
+    let cancel = ctx.cancel.clone();
+    let mut p = http_params(port, "", "");
+    p.download = false;
+    p.upload = false;
+    let started = std::time::Instant::now();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        cancel.cancel();
+    });
+    run(p, &ctx).await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+}
+
+#[tokio::test]
+async fn http_rejects_credentials_in_urls() {
+    let url = "http://user:secret@127.0.0.1/file";
+    for key in 0..3 {
+        let mut p = http_params(80, "/big", "/up");
+        match key {
+            0 => p.download_url = url.into(),
+            1 => p.upload_url = url.into(),
+            _ => p.ping_url = url.into(),
+        }
+        let (ctx, _) = ctx();
+        let err = run(p, &ctx).await.unwrap_err();
+        assert!(matches!(err, Error::InvalidParams(_)), "{err}");
+        let err = err.to_string();
+        assert!(
+            err.contains("user name or password") && !err.contains("secret"),
+            "{err}"
+        );
+    }
 }
 
 #[derive(Clone, Copy)]

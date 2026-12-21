@@ -28,6 +28,12 @@ function urlHost(raw: string): string {
   }
 }
 
+/** Whether a valid URL carries `user[:password]@`. */
+export function hasCredentials(raw: string): boolean {
+  const u = new URL(raw)
+  return !!(u.username || u.password)
+}
+
 /** Host a profile talks to (no scheme, port or credentials). */
 export function serverHost(s: SpeedtestServer): string {
   return s.protocol === 'iperf3' ? s.host : urlHost(s.downloadUrl)

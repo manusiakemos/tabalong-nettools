@@ -54,6 +54,8 @@ struct UploadBody {
     remaining: usize,
     block: usize,
     meter: Option<Arc<Meter>>,
+    /// When hyper last took a chunk, for the idle timeout.
+    activity: Arc<Mutex<Instant>>,
 }
 
 impl UploadBody {
@@ -62,6 +64,7 @@ impl UploadBody {
             remaining: 0,
             block: 0,
             meter: None,
+            activity: Arc::new(Mutex::new(Instant::now())),
         }
     }
 
@@ -70,6 +73,7 @@ impl UploadBody {
             remaining: len,
             block: (super::random_u64() % 16) as usize,
             meter: Some(meter),
+            activity: Arc::new(Mutex::new(Instant::now())),
         }
     }
 }
@@ -86,6 +90,12 @@ impl Body for UploadBody {
         if this.remaining == 0 {
             return Poll::Ready(None);
         }
+        // No waker: the connection task is dropped when the phase stops,
+        // which the cap triggers.
+        if this.meter.as_ref().is_some_and(|m| m.is_capped()) {
+            return Poll::Pending;
+        }
+        *this.activity.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
         let n = this.remaining.min(CHUNK);
         this.remaining -= n;
         this.block = this.block.wrapping_add(1);
@@ -171,16 +181,45 @@ struct Reply {
     location: Option<String>,
 }
 
-/// Sends a request and drains the response body, adding its bytes to
-/// `meter` when given. Times out when the server goes quiet.
+/// Why a request got no complete reply.
+enum Failure {
+    /// Nothing moved for [`IDLE_TIMEOUT`].
+    Idle(&'static str),
+    /// The connection broke.
+    Connection(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Idle(msg) => f.write_str(msg),
+            Failure::Connection(msg) => f.write_str(msg),
+        }
+    }
+}
+
+/// Sends a request and drains the response body. For a 2xx reply its bytes
+/// go to `download`'s meter, and the request counts as `ok` once it has
+/// delivered [`MIN_DOWNLOAD`], finished or not. Times out after
+/// [`IDLE_TIMEOUT`] without progress in either direction.
 async fn exchange(
     sender: &mut Sender,
     req: Request<UploadBody>,
-    meter: Option<&Meter>,
-) -> std::result::Result<Reply, String> {
-    let resp = match tokio::time::timeout(IDLE_TIMEOUT, sender.send_request(req)).await {
-        Ok(r) => r.map_err(|e| e.to_string())?,
-        Err(_) => return Err("the server did not answer in time".into()),
+    download: Option<&Phase>,
+) -> std::result::Result<Reply, Failure> {
+    let activity = req.body().activity.clone();
+    let send = sender.send_request(req);
+    tokio::pin!(send);
+    let resp = loop {
+        let deadline = *activity.lock().unwrap_or_else(|p| p.into_inner()) + IDLE_TIMEOUT;
+        tokio::select! {
+            r = &mut send => break r.map_err(|e| Failure::Connection(e.to_string()))?,
+            _ = tokio::time::sleep_until(deadline) => {
+                if activity.lock().unwrap_or_else(|p| p.into_inner()).elapsed() >= IDLE_TIMEOUT {
+                    return Err(Failure::Idle("the server did not answer in time"));
+                }
+            }
+        }
     };
     let status = resp.status().as_u16();
     let keep_alive = !resp
@@ -192,21 +231,30 @@ async fn exchange(
         .get(LOCATION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    let download = download.filter(|_| (200..300).contains(&status));
     let mut body = resp.into_body();
     let mut bytes = 0u64;
     loop {
+        if download.is_some_and(|p| p.meter.is_capped()) {
+            // The phase is over; this task is about to be cancelled.
+            std::future::pending::<()>().await;
+        }
         match tokio::time::timeout(IDLE_TIMEOUT, body.frame()).await {
             Ok(Some(Ok(frame))) => {
                 if let Some(data) = frame.data_ref() {
+                    let before = bytes;
                     bytes += data.len() as u64;
-                    if let Some(m) = meter {
-                        m.add(data.len());
+                    if let Some(p) = download {
+                        if before < MIN_DOWNLOAD && bytes >= MIN_DOWNLOAD {
+                            p.ok.fetch_add(1, Ordering::Relaxed);
+                        }
+                        p.meter.add(data.len());
                     }
                 }
             }
-            Ok(Some(Err(e))) => return Err(e.to_string()),
+            Ok(Some(Err(e))) => return Err(Failure::Connection(e.to_string())),
             Ok(None) => break,
-            Err(_) => return Err("the server stopped sending".into()),
+            Err(_) => return Err(Failure::Idle("the server stopped sending")),
         }
     }
     Ok(Reply {
@@ -239,7 +287,8 @@ struct Phase {
     meter: Arc<Meter>,
     /// First error that stopped a stream.
     error: Mutex<Option<String>>,
-    /// Requests answered with 2xx.
+    /// Upload: requests answered with 2xx. Download: 2xx replies that
+    /// delivered at least [`MIN_DOWNLOAD`].
     ok: AtomicU64,
     /// Upload: largest body the server is known to accept.
     body_limit: AtomicUsize,
@@ -287,8 +336,8 @@ async fn stream(phase: &Phase, ctx: &Ctx, stop: &CancellationToken) {
                         .request(Method::POST, UploadBody::random(size, phase.meter.clone()))
                 }
             };
-            let meter = (phase.dir == Direction::Download).then_some(&*phase.meter);
-            let reply = exchange(&mut sender, req, meter).await;
+            let download = (phase.dir == Direction::Download).then_some(phase);
+            let reply = exchange(&mut sender, req, download).await;
             if stop.is_cancelled() {
                 return;
             }
@@ -297,13 +346,18 @@ async fn stream(phase: &Phase, ctx: &Ctx, stop: &CancellationToken) {
                 // Servers often answer an oversized body by closing the
                 // connection before hyper sees a 413: retry with a smaller body.
                 Err(e) if phase.dir == Direction::Upload && size > FIRST_BODY => {
-                    shrink_body(phase, ctx, size, &e);
+                    shrink_body(phase, ctx, size, &e.to_string());
                     break;
                 }
                 Err(e) => {
                     failures += 1;
                     if failures >= MAX_FAILURES {
-                        phase.fail(e);
+                        phase.fail(match e {
+                            Failure::Connection(e) if phase.dir == Direction::Upload => format!(
+                                "the server closed the connection during upload; it may limit request body size (raise client_max_body_size or LimitRequestBody) ({e})"
+                            ),
+                            e => e.to_string(),
+                        });
                         return;
                     }
                     break;
@@ -328,7 +382,10 @@ async fn stream(phase: &Phase, ctx: &Ctx, stop: &CancellationToken) {
                 return;
             }
             failures = 0;
-            phase.ok.fetch_add(1, Ordering::Relaxed);
+            // Downloads are counted while the body arrives.
+            if phase.dir == Direction::Upload {
+                phase.ok.fetch_add(1, Ordering::Relaxed);
+            }
             // Bigger bodies keep fast links busy between request round trips.
             if phase.dir == Direction::Upload && started.elapsed() < Duration::from_secs(1) {
                 size = (size * 2).min(phase.body_limit.load(Ordering::Relaxed));
@@ -358,7 +415,7 @@ async fn transfer(ep: Endpoint, dir: Direction, limits: &Limits, ctx: &Ctx, prog
     let phase = Arc::new(Phase {
         ep,
         dir,
-        meter: Arc::new(Meter::new(limits.streams)),
+        meter: Arc::new(Meter::new(limits.streams, limits.cap)),
         error: Mutex::new(None),
         ok: AtomicU64::new(0),
         body_limit: AtomicUsize::new(MAX_BODY),
@@ -393,9 +450,10 @@ async fn transfer(ep: Endpoint, dir: Direction, limits: &Limits, ctx: &Ctx, prog
         let _ = h.await;
     }
     let error = phase.error.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    // Upload bytes are counted as they are handed to the connection, so a
-    // refused upload must not show a rate.
-    let refused = dir == Direction::Upload && error.is_some() && phase.ok.load(Ordering::Relaxed) == 0;
+    // Bytes move before a request turns out to be useless (upload bytes are
+    // counted as they are handed to the connection, a tiny file still
+    // arrives), so a phase where no request worked must not show a rate.
+    let refused = error.is_some() && phase.ok.load(Ordering::Relaxed) == 0;
     PhaseResult {
         mbps: if refused { None } else { measured.mbps },
         bytes: measured.bytes,
@@ -423,7 +481,12 @@ async fn http_ping(ep: &Endpoint, ctx: &Ctx) -> std::result::Result<PingResult, 
             None => false,
         };
         if !ready {
-            match ep.connect(&stop).await {
+            let connected = tokio::select! {
+                biased;
+                _ = ctx.cancel.cancelled() => break,
+                r = ep.connect(&stop) => r,
+            };
+            match connected {
                 Ok(s) => sender = Some(s),
                 Err(e) if seq == 0 => return Err(format!("cannot connect: {e}")),
                 Err(_) => {
@@ -435,7 +498,11 @@ async fn http_ping(ep: &Endpoint, ctx: &Ctx) -> std::result::Result<PingResult, 
         }
         let Some(s) = sender.as_mut() else { continue };
         let started = Instant::now();
-        let reply = exchange(s, ep.request(Method::GET, UploadBody::empty()), None).await;
+        let reply = tokio::select! {
+            biased;
+            _ = ctx.cancel.cancelled() => break,
+            r = exchange(s, ep.request(Method::GET, UploadBody::empty()), None) => r,
+        };
         let rtt = ms(started.elapsed());
         let rtt = match reply {
             Ok(r) => {
@@ -448,7 +515,7 @@ async fn http_ping(ep: &Endpoint, ctx: &Ctx) -> std::result::Result<PingResult, 
                 }
                 Some(rtt)
             }
-            Err(e) if seq == 0 => return Err(e),
+            Err(e) if seq == 0 => return Err(e.to_string()),
             Err(_) => {
                 sender = None;
                 None
@@ -465,8 +532,16 @@ async fn http_ping(ep: &Endpoint, ctx: &Ctx) -> std::result::Result<PingResult, 
 }
 
 fn optional_url(raw: &str) -> Result<Option<HttpUrl>> {
-    if raw.trim().is_empty() {
+    let trimmed = raw.trim();
+    let rest = trimmed.split_once("://").map_or(trimmed, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if trimmed.is_empty() {
         Ok(None)
+    } else if authority.contains('@') {
+        // Checked before parsing, so no error message can echo them.
+        Err(Error::InvalidParams(
+            "URLs must not contain a user name or password; Speed Test does not send authentication".into(),
+        ))
     } else {
         http_client::parse_url(raw).map(Some)
     }
@@ -514,7 +589,7 @@ pub(super) async fn run(p: &SpeedtestParams, limits: Limits, ctx: &Ctx) -> Resul
                 },
                 Err(e) => {
                     ctx.log(format!("Ping: {e}"));
-                    None
+                    Some(ping_result("http", 0, &[]))
                 }
             },
             None => match icmp_ping(ip, ctx).await {

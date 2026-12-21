@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import Field from '@/components/Field.vue'
 import type { SpeedtestServer } from '@/lib/ipc'
 import { errorMessage } from '@/lib/format'
-import { IPERF3_PORT, isHttpUrl, librespeedBase, librespeedUrls, serverHost } from '@/lib/speedtest'
+import { IPERF3_PORT, hasCredentials, isHttpUrl, librespeedBase, librespeedUrls, serverHost } from '@/lib/speedtest'
 import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
 
@@ -99,6 +99,11 @@ function draft(): SpeedtestServer {
 /** Placeholder of the name field: what is used when it stays empty. */
 const derivedName = computed(() => serverHost(draft()) || t('speedtest.dialog.labelPlaceholder'))
 
+function urlError(url: string): string | undefined {
+  if (!isHttpUrl(url)) return t('speedtest.dialog.urlInvalid')
+  if (hasCredentials(url)) return t('speedtest.dialog.urlCredentials')
+}
+
 function validate(s: SpeedtestServer): boolean {
   clearErrors()
   if (s.protocol === 'iperf3') {
@@ -109,15 +114,15 @@ function validate(s: SpeedtestServer): boolean {
   } else {
     if (form.type === 'librespeed') {
       const base = form.base.trim()
-      if (base && !isHttpUrl(base)) errors.base = t('speedtest.dialog.urlInvalid')
+      if (base && urlError(base)) errors.base = urlError(base)
       else if (!base && !s.downloadUrl) errors.base = t('speedtest.dialog.baseRequired')
     }
     if (!s.downloadUrl) errors.downloadUrl = t('speedtest.dialog.downloadRequired')
-    else if (!isHttpUrl(s.downloadUrl)) errors.downloadUrl = t('speedtest.dialog.urlInvalid')
-    if (s.uploadUrl && !isHttpUrl(s.uploadUrl)) errors.uploadUrl = t('speedtest.dialog.urlInvalid')
-    if (s.pingUrl && !isHttpUrl(s.pingUrl)) errors.pingUrl = t('speedtest.dialog.urlInvalid')
+    else errors.downloadUrl = urlError(s.downloadUrl)
+    if (s.uploadUrl) errors.uploadUrl = urlError(s.uploadUrl)
+    if (s.pingUrl) errors.pingUrl = urlError(s.pingUrl)
   }
-  return !Object.keys(errors).length
+  return !Object.values(errors).some(Boolean)
 }
 
 const FIELD_IDS: Record<FieldName, string> = {
