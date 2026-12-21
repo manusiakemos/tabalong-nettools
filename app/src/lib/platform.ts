@@ -20,3 +20,15 @@ export function isMobile(): boolean {
 }
 
 export const isDesktop = () => !isMobile()
+
+export type Platform = ReturnType<typeof platform>
+
+/** The OS reported by Tauri; null outside Tauri (plain `vite` in a browser). */
+export function currentPlatform(): Platform | null {
+  if (!isTauri()) return null
+  try {
+    return platform()
+  } catch {
+    return null
+  }
+}

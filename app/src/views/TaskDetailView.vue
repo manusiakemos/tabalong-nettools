@@ -16,6 +16,8 @@ import PortscanResults from '@/components/results/PortscanResults.vue'
 import WhoisResults from '@/components/results/WhoisResults.vue'
 import LanscanResults from '@/components/results/LanscanResults.vue'
 import HttpbenchResults from '@/components/results/HttpbenchResults.vue'
+import WifiResults from '@/components/results/WifiResults.vue'
+import WifiNotice from '@/components/results/WifiNotice.vue'
 import { isTauri, taskGet, type TaskRow, type SshSummary, type TelnetSummary } from '@/lib/ipc'
 import { buildReport } from '@/lib/report'
 import { errorMessage, fmtDateTime, fmtDuration, stripAnsi } from '@/lib/format'
@@ -213,7 +215,8 @@ async function remove() {
         {{ t('tasks.truncated') }}
       </p>
 
-      <TaskNotice
+      <component
+        :is="row.kind === 'wifi' ? WifiNotice : TaskNotice"
         v-if="row.status === 'error' || row.status === 'cancelled' || storedLogs.length"
         :status="row.status === 'error' || row.status === 'cancelled' ? row.status : null"
         :error="row.result?.error ?? null"
@@ -227,6 +230,7 @@ async function remove() {
       <WhoisResults v-else-if="row.kind === 'whois'" :items="items" :summary="summary" :query="row.target" />
       <LanscanResults v-else-if="row.kind === 'lanscan'" :items="items" :summary="summary" :status="row.status" />
       <HttpbenchResults v-else-if="row.kind === 'httpbench'" :items="items" :summary="summary" />
+      <WifiResults v-else-if="row.kind === 'wifi'" :items="items" />
       <template v-else-if="row.kind === 'telnet' || row.kind === 'ssh'">
         <StatGrid v-if="telnetStats.length" :stats="telnetStats" :title="t('task.summary')" />
         <p v-if="row.kind === 'ssh'" role="note" class="flex gap-3 rounded-md bg-surface-container px-5 py-3 text-sm text-on-surface-variant">

@@ -1,6 +1,7 @@
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 import HomeView from './views/HomeView.vue'
 import { isDesktop } from './lib/platform'
+import { toolAvailable } from './lib/tools'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -35,6 +36,14 @@ const routes: RouteRecordRaw[] = [
     name: 'lanscan',
     component: () => import('./views/LanscanView.vue'),
     meta: { title: 'tools.lanscan.name', parent: '/' },
+  },
+  {
+    path: '/wifi',
+    name: 'wifi',
+    component: () => import('./views/WifiView.vue'),
+    meta: { title: 'tools.wifi.name', parent: '/' },
+    // macOS, Windows and Android only.
+    beforeEnter: () => (toolAvailable('wifi') ? true : { path: '/' }),
   },
   {
     path: '/httpbench',

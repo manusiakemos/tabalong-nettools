@@ -16,7 +16,8 @@ const { t } = useI18n()
 const router = useRouter()
 const { compact } = useWindowClass()
 
-const tools = computed(() => TOOLS.filter((x) => x.kind !== 'lanscan'))
+// LAN Scan and Wi-Fi Analyzer do not take a host, so a server cannot prefill them.
+const tools = computed(() => TOOLS.filter((x) => x.kind !== 'lanscan' && x.kind !== 'wifi'))
 
 function go(route: string, usesPort?: boolean) {
   const s = props.server

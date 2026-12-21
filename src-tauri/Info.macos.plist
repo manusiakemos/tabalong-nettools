@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSLocationUsageDescription</key>
+  <string>Tabalong NetTools uses Location only so macOS shows the names of nearby Wi-Fi networks in Wi-Fi Analyzer. Your location is not stored or sent anywhere.</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>Tabalong NetTools uses Location only so macOS shows the names of nearby Wi-Fi networks in Wi-Fi Analyzer. Your location is not stored or sent anywhere.</string>
+</dict>
+</plist>

@@ -25,6 +25,7 @@ const keepAlive = [
   'TelnetView',
   'SshView',
   'LanscanView',
+  'WifiView',
   'HttpbenchView',
   'ServersView',
   'TasksView',

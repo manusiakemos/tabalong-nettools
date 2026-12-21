@@ -59,7 +59,7 @@ Versi 1 mencakup sembilan modul alat jaringan dan penyimpanan lokal.
 
 | Kategori | Isi |
 |---|---|
-| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, SSH dan SFTP, LAN Scan, HTTP Benchmark (khusus desktop), My Server List, Recent Tasks; bendera negara IP; pembaruan otomatis desktop; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
+| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, SSH dan SFTP, LAN Scan, HTTP Benchmark (khusus desktop), Wi-Fi Analyzer (macOS, Windows, Android), My Server List, Recent Tasks; bendera negara IP; pembaruan otomatis desktop; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
 | Ditunda (v1.x) | SNMP, enkripsi database lokal (SQLCipher), port forwarding SSH |
 | Di luar lingkup | Server Monitor dan notifikasi status server; login SSO, preset server Pemkab, dan sinkron daftar server; backend; Speed Test; pemindaian jaringan milik pihak lain tanpa izin; serangan atau pengujian penetrasi otomatis; packet capture; VPN |
 
@@ -81,6 +81,7 @@ Setiap modul berjalan sebagai tugas (task) yang bisa dibatalkan, hasilnya tampil
 | SSH dan SFTP | Shell interaktif lewat SSH (password atau private key ed25519/ECDSA/RSA dengan passphrase) dengan terminal xterm, plus penjelajah berkas SFTP di koneksi yang sama: telusuri, unggah, unduh, ganti nama, hapus, buat folder | Host key diverifikasi (SHA-256) dan disimpan sebagai host dikenal; host key yang berubah memunculkan peringatan keras; kredensial bisa disimpan di keychain OS dan tidak pernah masuk database atau riwayat; transfer menampilkan progres dan bisa dibatalkan |
 | HTTP Benchmark (khusus desktop) | Uji beban HTTP/HTTPS seperti wrk: sejumlah koneksi keep-alive mengirim permintaan terus-menerus selama durasi tertentu; metode, header, dan body bisa diatur; opsi abaikan sertifikat TLS | Batas keras di Rust: maksimal 64 koneksi dan 30 detik per uji; konfirmasi kepemilikan server setiap kali mulai; tampil permintaan/detik per detik, latensi rata-rata, simpangan baku, maks, p50/p75/p90/p99, jumlah per kode status, dan galat per jenis; tidak tampil dan tidak dikompilasi di iOS dan Android |
 | LAN Scan | Temukan perangkat aktif di subnet saat ini lewat ping sweep dan mDNS; tampilkan IP, nama host, dan MAC bila platform mengizinkan | Minta izin jaringan lokal di iOS; subnet terdeteksi otomatis |
+| Wi-Fi Analyzer (macOS, Windows, Android) | Pindai access point di sekitar dan tunjukkan mana yang tumpang tindih: grafik saluran per band (2.4, 5, 6 GHz) dengan lebar kanal sebenarnya, daftar jaringan yang menimpa jaringan yang sedang tersambung (saluran sama atau tumpang tindih sebagian, dengan tingkat berdasarkan kuat sinyal), rating saluran dan saran saluran paling sepi; scan sekali atau pantau terus | Lebar dan pusat kanal dibaca dari information element (HT/VHT/HE/EHT); izin Lokasi diminta oleh sistem operasi untuk daftar Wi-Fi dan hanya dipakai di perangkat; tidak ada di iOS (tanpa API publik) |
 | My Server List | Simpan server (nama, host, port, grup, catatan, tag); impor dan ekspor CSV atau JSON; jalankan semua alat dari satu entri | Data tersimpan lokal; urutan dan grup bisa diubah |
 | Recent Tasks | Riwayat semua tugas dengan hasil lengkap; jalankan ulang, bagikan, hapus | Disimpan lokal; batas retensi bisa diatur |
 
@@ -143,6 +144,7 @@ Desktop mendukung seluruh fitur; mobile punya batasan dari sistem operasi yang h
 | DNS, Whois | Penuh | Penuh | Penuh | Penuh |
 | Port Scan, Telnet | Penuh | Penuh | Penuh | Penuh |
 | LAN Scan | Ping sweep dan ARP | Ping sweep dan ARP | Perlu izin Local Network; tanpa tabel ARP, MAC tidak tersedia | Ping sweep; MAC dibatasi sejak Android 10; Android 17+ butuh izin jaringan lokal (Perangkat di sekitar) |
+| Wi-Fi Analyzer | Native Wifi (wlanapi); Windows 11 24H2+ butuh Location services dan "Let desktop apps access your location" | CoreWLAN; tanpa izin Lokasi nama jaringan dan BSSID disembunyikan (macOS 14+), analisis saluran tetap jalan | Tidak tersedia (tanpa API publik), alat disembunyikan | WifiManager lewat plugin Kotlin; butuh izin lokasi presisi dan Lokasi aktif; sistem membatasi 4 scan per 2 menit, jadi pantau paling cepat tiap 30 detik |
 
 ### Strategi
 
@@ -155,7 +157,7 @@ Beranda berupa daftar menu seperti iNetTools Pro, dengan tambahan Telnet. Di des
 
 | Layar | Isi |
 |---|---|
-| Beranda | Daftar alat: Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, My Server List, Recent Tasks |
+| Beranda | Daftar alat: Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, Wi-Fi Analyzer (bila didukung platform), My Server List, Recent Tasks |
 | Layar alat | Isian target, opsi lanjutan yang bisa dilipat, tombol mulai dan berhenti, hasil bertahap, tombol salin, bagikan, dan simpan ke My Server List |
 | Port Scan | Target, preset port atau rentang, kecepatan; tabel hasil dengan status per port dan banner |
 | Telnet | Terminal penuh, isian host dan port, tombol sambung dan putus, tombol kontrol (Ctrl, Esc, Tab) di mobile |
@@ -226,6 +228,7 @@ Keputusan berasal dari Hafiz; asumsi dibuat agar rencana lengkap dan bisa diubah
 | Penyimpanan lokal | SQLite biasa di v1; SQLCipher ditunda ke v1.x | Keputusan |
 | Bendera negara IP | Lewat API online api.country.is (bukan database offline), dengan sakelar untuk mematikannya | Keputusan |
 | HTTP Benchmark | Masuk sebagai alat khusus desktop dengan batas 64 koneksi dan 30 detik; tidak ada di mobile | Keputusan |
+| Wi-Fi Analyzer | Masuk untuk macOS, Windows, dan Android sekaligus; scan sekali atau pantau terus; tidak ada di iOS | Keputusan |
 | Distribusi pembaruan desktop | GitHub Releases di repo ini, bukan RustFS | Keputusan |
 | Kode sumber | Repo publik dengan lisensi MIT, karena aplikasi ini alat publik tanpa bagian internal | Keputusan |
 | Akun toko aplikasi | Akun Apple Developer personal (non-organisasi) | Keputusan |

@@ -5,7 +5,14 @@ import { Ban, CircleX, Info, WifiOff } from 'lucide-vue-next'
 import type { FinishStatus } from '@/lib/ipc'
 import { useNetStore } from '@/stores/net'
 
-const props = defineProps<{ status: FinishStatus | null; error: string | null; logs?: string[] }>()
+const props = defineProps<{
+  status: FinishStatus | null
+  error: string | null
+  logs?: string[]
+  /** localized heading and explanation for a known error; put its button in the `action` slot */
+  title?: string
+  hint?: string
+}>()
 const { t } = useI18n()
 const net = useNetStore()
 
@@ -28,9 +35,11 @@ const show = computed(() => props.status === 'error' || props.status === 'cancel
         />
       </span>
       <div class="min-w-0">
-        <p class="font-medium">{{ status === 'error' ? t('task.failed') : t('task.cancelled') }}</p>
+        <p class="font-medium">{{ title ?? (status === 'error' ? t('task.failed') : t('task.cancelled')) }}</p>
+        <p v-if="hint" class="mt-1 text-on-surface-variant">{{ hint }}</p>
         <p v-if="error" class="mt-1 font-mono text-xs break-words text-on-surface-variant">{{ error }}</p>
-        <p v-if="status === 'error' && !net.online" class="mt-1 text-on-surface-variant">{{ t('task.offlineHint') }}</p>
+        <p v-if="status === 'error' && !net.online && !hint" class="mt-1 text-on-surface-variant">{{ t('task.offlineHint') }}</p>
+        <div v-if="$slots.action" class="mt-3"><slot name="action" /></div>
       </div>
     </div>
     <div

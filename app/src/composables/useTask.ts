@@ -62,10 +62,13 @@ export function useTask<K extends TaskKind>(kind: K): TaskState<K> {
   let handle: RunningTask | null = null
   let buffer: ItemMap[K][] = []
   let frame = 0
-  /** LAN Scan items are upserts keyed by `ip`: ip -> index in `items`. */
+  /**
+   * LAN Scan items are upserts keyed by `ip`: ip -> index in `items`.
+   * Wi-Fi keeps only the latest scan round, so monitoring does not grow without end.
+   */
   const upsertIndex = new Map<string, number>()
   const upsertKey: ((it: ItemMap[K]) => string) | null =
-    kind === 'lanscan' ? (it) => (it as unknown as LanscanItem).ip : null
+    kind === 'lanscan' ? (it) => (it as unknown as LanscanItem).ip : kind === 'wifi' ? () => 'latest' : null
 
   function flush() {
     frame = 0

@@ -1,7 +1,7 @@
 import type { Component } from 'vue'
-import { Activity, FileSearch, Gauge, Globe, History, KeyRound, Network, Radar, Route, Server, Settings, Sparkles, SquareTerminal } from 'lucide-vue-next'
+import { Activity, FileSearch, Gauge, Globe, History, KeyRound, Network, Radar, Route, Server, Settings, Sparkles, SquareTerminal, Wifi } from 'lucide-vue-next'
 import type { TaskKind } from './ipc'
-import { isDesktop } from './platform'
+import { currentPlatform, isDesktop, type Platform } from './platform'
 
 export interface ToolMeta {
   kind: TaskKind
@@ -13,6 +13,8 @@ export interface ToolMeta {
   usesPort?: boolean
   /** hidden on iOS and Android */
   desktopOnly?: boolean
+  /** listed only on these platforms; omitted = all. Outside Tauri every tool is listed. */
+  platforms?: Platform[]
 }
 
 const ALL_TOOLS: ToolMeta[] = [
@@ -24,11 +26,19 @@ const ALL_TOOLS: ToolMeta[] = [
   { kind: 'telnet', route: 'telnet', path: '/telnet', icon: SquareTerminal, usesPort: true },
   { kind: 'ssh', route: 'ssh', path: '/ssh', icon: KeyRound, usesPort: true },
   { kind: 'lanscan', route: 'lanscan', path: '/lanscan', icon: Network },
+  // iOS has no public scan API and Linux has no backend.
+  { kind: 'wifi', route: 'wifi', path: '/wifi', icon: Wifi, platforms: ['macos', 'windows', 'android'] },
   { kind: 'httpbench', route: 'httpbench', path: '/httpbench', icon: Gauge, usesPort: true, desktopOnly: true },
 ]
 
+const os = currentPlatform()
+
 /** Tools available on this platform; every menu reads this list. */
-export const TOOLS: ToolMeta[] = ALL_TOOLS.filter((t) => !t.desktopOnly || isDesktop())
+export const TOOLS: ToolMeta[] = ALL_TOOLS.filter(
+  (t) => (!t.desktopOnly || isDesktop()) && (!t.platforms || os === null || t.platforms.includes(os)),
+)
+
+export const toolAvailable = (kind: TaskKind) => TOOLS.some((t) => t.kind === kind)
 
 /** Any known kind, also one hidden here (e.g. history imported from desktop). */
 export const toolByKind = (kind: TaskKind) => ALL_TOOLS.find((t) => t.kind === kind)!
