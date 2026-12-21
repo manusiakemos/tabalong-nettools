@@ -4,8 +4,29 @@
  */
 import { Channel, invoke } from '@tauri-apps/api/core'
 
-export type TaskKind = 'ping' | 'traceroute' | 'dns' | 'portscan' | 'whois' | 'telnet' | 'ssh' | 'lanscan' | 'httpbench'
-export const TASK_KINDS: TaskKind[] = ['ping', 'traceroute', 'dns', 'portscan', 'whois', 'telnet', 'ssh', 'lanscan', 'httpbench']
+export type TaskKind =
+  | 'ping'
+  | 'traceroute'
+  | 'dns'
+  | 'portscan'
+  | 'whois'
+  | 'telnet'
+  | 'ssh'
+  | 'lanscan'
+  | 'httpbench'
+  | 'speedtest'
+export const TASK_KINDS: TaskKind[] = [
+  'ping',
+  'traceroute',
+  'dns',
+  'portscan',
+  'whois',
+  'telnet',
+  'ssh',
+  'lanscan',
+  'httpbench',
+  'speedtest',
+]
 
 export type FinishStatus = 'ok' | 'cancelled' | 'error'
 export type TaskStatus = 'running' | FinishStatus
@@ -122,6 +143,55 @@ export interface HttpbenchParams {
   insecure: boolean
 }
 
+/** Speed Test limits, enforced again in Rust (netkit). */
+export const SPEEDTEST_MAX_STREAMS = 16
+export const SPEEDTEST_MAX_DURATION_SEC = 30
+/** Highest data cap per direction, in MB. */
+export const SPEEDTEST_MAX_CAP_MB = 100_000
+
+export type SpeedtestProtocol = 'http' | 'iperf3'
+
+/** Speed test server profile, stored in settings (`speedtestServers`). */
+export interface SpeedtestServer {
+  id: string
+  label: string
+  protocol: SpeedtestProtocol
+  downloadUrl: string
+  uploadUrl: string
+  pingUrl: string
+  insecure: boolean
+  host: string
+  port: number
+}
+
+export interface SpeedtestParams {
+  protocol: SpeedtestProtocol
+  /** profile label, shown in results */
+  server: string
+  // protocol http
+  /** GET, large file / LibreSpeed garbage.php */
+  downloadUrl: string
+  /** POST target whose body the server discards; '' = upload skipped */
+  uploadUrl: string
+  /** small GET; '' = ICMP (TCP connect fallback) to the download host */
+  pingUrl: string
+  /** skip TLS certificate checks */
+  insecure: boolean
+  // protocol iperf3
+  host: string
+  port: number
+  // which parts run (at least one must be true)
+  ping: boolean
+  download: boolean
+  upload: boolean
+  /** 1-16 */
+  streams: number
+  /** 1-30, per direction */
+  durationSec: number
+  /** data cap per direction in MB (10^6 bytes); 0 = none */
+  maxMb: number
+}
+
 export interface ParamsMap {
   ping: PingParams
   traceroute: TracerouteParams
@@ -132,6 +202,7 @@ export interface ParamsMap {
   ssh: SshParams
   lanscan: LanscanParams
   httpbench: HttpbenchParams
+  speedtest: SpeedtestParams
 }
 
 // ---------- Items ----------
@@ -199,6 +270,21 @@ export interface HttpbenchItem {
   p99Ms?: number | null
 }
 
+/** Speed Test: one item per ping probe; download/upload send one every 250 ms. */
+export type SpeedtestItem =
+  | { phase: 'ping'; seq: number; rttMs: number | null }
+  | {
+      phase: 'download' | 'upload'
+      /** seconds since the phase started */
+      t: number
+      /** over the last 250 ms */
+      mbps: number
+      /** cumulative in this phase */
+      bytes: number
+      /** true while the sample is not counted (TCP ramp-up) */
+      warmup: boolean
+    }
+
 /**
  * Port Scan: when more than 1024 ports are scanned, only open ports are streamed
  * as items; the summary still counts closed/filtered.
@@ -214,6 +300,7 @@ export interface ItemMap {
   ssh: never
   lanscan: LanscanItem
   httpbench: HttpbenchItem
+  speedtest: SpeedtestItem
 }
 
 // ---------- Summaries ----------
@@ -314,6 +401,42 @@ export interface HttpbenchSummary {
   errors: { connect: number; timeout: number; read: number; total: number }
 }
 
+export interface SpeedtestPing {
+  method: 'http' | 'icmp' | 'tcp'
+  sent: number
+  received: number
+  minMs: number | null
+  avgMs: number | null
+  maxMs: number | null
+  jitterMs: number | null
+}
+
+export interface SpeedtestPhase {
+  /** null = nothing measured */
+  mbps: number | null
+  /** bytes moved in this direction, warm-up included */
+  bytes: number
+  durationMs: number
+  streams: number
+  /** iperf3 only, when the sender reports it */
+  retransmits: number | null
+  /** phase failed or partly failed */
+  error: string | null
+}
+
+export interface SpeedtestSummary {
+  protocol: SpeedtestProtocol
+  server: string
+  /** host the test talked to (no credentials) */
+  host: string
+  ip: string
+  ping: SpeedtestPing | null
+  /** null = not run */
+  download: SpeedtestPhase | null
+  upload: SpeedtestPhase | null
+  bytesTotal: number
+}
+
 export interface SummaryMap {
   ping: PingSummary
   traceroute: TracerouteSummary
@@ -324,6 +447,7 @@ export interface SummaryMap {
   ssh: SshSummary
   lanscan: LanscanSummary
   httpbench: HttpbenchSummary
+  speedtest: SpeedtestSummary
 }
 
 // ---------- Events ----------

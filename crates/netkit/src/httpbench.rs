@@ -12,18 +12,14 @@ use std::time::Duration;
 use bytes::Bytes;
 use hdrhistogram::Histogram;
 use http_body_util::{BodyExt, Full};
-use hyper::client::conn::http1::{self, SendRequest};
+use hyper::client::conn::http1::SendRequest;
 use hyper::header::{CONNECTION, HOST, HeaderName, HeaderValue, USER_AGENT};
 use hyper::{Method, Request, Uri};
-use hyper_util::rt::TokioIo;
-use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio::time::Instant;
-use tokio_rustls::TlsConnector;
 use tokio_util::sync::CancellationToken;
 
+use crate::http_client::{self, Tls};
 use crate::util::{self, ms};
 use crate::{Ctx, Error, Result};
 
@@ -174,37 +170,7 @@ impl Target {
         if p.body.len() > MAX_BODY_BYTES {
             return Err(invalid("request body is larger than 1 MiB"));
         }
-        let raw = p.url.trim();
-        if raw.is_empty() {
-            return Err(invalid("URL is empty"));
-        }
-        let with_scheme = if raw.contains("://") {
-            raw.to_string()
-        } else {
-            format!("http://{raw}")
-        };
-        let uri: Uri = with_scheme
-            .parse()
-            .map_err(|_| invalid(format!("invalid URL: {raw}")))?;
-        let https = match uri.scheme_str() {
-            Some("http") => false,
-            Some("https") => true,
-            _ => return Err(invalid("URL must start with http:// or https://")),
-        };
-        let host = uri
-            .host()
-            .filter(|h| !h.is_empty())
-            .ok_or_else(|| invalid(format!("URL has no host: {raw}")))?
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_string();
-        let port = uri.port_u16().unwrap_or(if https { 443 } else { 80 });
-        let authority = uri
-            .authority()
-            .map(|a| a.as_str().rsplit('@').next().unwrap_or_default().to_string())
-            .unwrap_or_else(|| host.clone());
-        let path = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/").to_string();
-        let path = if path.is_empty() { "/".into() } else { path };
+        let url = http_client::parse_url(&p.url)?;
         let method_raw = p.method.trim().to_ascii_uppercase();
         let method = Method::from_bytes(if method_raw.is_empty() {
             b"GET"
@@ -215,21 +181,19 @@ impl Target {
         if !ALLOWED_METHODS.contains(&method.as_str()) {
             return Err(invalid(format!("method {method} is not supported")));
         }
-        // Without user:password@, so credentials never reach results or exports.
-        let display_url = format!("{}://{authority}{path}", if https { "https" } else { "http" });
         Ok(Self {
-            https,
-            host,
-            port,
-            authority,
-            path,
+            https: url.https,
+            host: url.host,
+            port: url.port,
+            authority: url.authority,
+            path: url.path,
             method,
             headers: parse_headers(&p.headers)?,
             body: Bytes::from(p.body.clone()),
             connections: p.connections,
             duration: Duration::from_secs(p.duration_sec),
             timeout: Duration::from_millis(p.timeout_ms.clamp(100, 30_000)),
-            display_url,
+            display_url: url.display,
         })
     }
 
@@ -340,98 +304,10 @@ fn lock(agg: &Mutex<Agg>) -> MutexGuard<'_, Agg> {
     agg.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-#[derive(Debug)]
-struct NoVerify(Arc<rustls::crypto::CryptoProvider>);
-
-impl rustls::client::danger::ServerCertVerifier for NoVerify {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls::pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: rustls::pki_types::UnixTime,
-    ) -> std::result::Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls::pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls::pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
-    }
-}
-
-fn tls_connector(insecure: bool) -> Result<TlsConnector> {
-    // ring keeps the build free of cmake/NASM on every desktop target; the
-    // missing post-quantum key exchange does not matter for a load test.
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(|e| Error::Other(e.to_string()))?;
-    let mut config = if insecure {
-        builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
-            .with_no_client_auth()
-    } else {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        builder.with_root_certificates(roots).with_no_client_auth()
-    };
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(TlsConnector::from(Arc::new(config)))
-}
-
 type Sender = SendRequest<Full<Bytes>>;
 
-async fn handshake<S>(stream: S, stop: &CancellationToken) -> Option<Sender>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    let (sender, conn) = http1::handshake(TokioIo::new(stream)).await.ok()?;
-    let stop = stop.clone();
-    tokio::spawn(async move {
-        tokio::select! {
-            _ = conn => {}
-            _ = stop.cancelled() => {}
-        }
-    });
-    Some(sender)
-}
-
-struct Tls {
-    connector: TlsConnector,
-    name: ServerName<'static>,
-}
-
 async fn connect(addr: SocketAddr, tls: Option<&Tls>, stop: &CancellationToken) -> Option<Sender> {
-    let tcp = TcpStream::connect(addr).await.ok()?;
-    let _ = tcp.set_nodelay(true);
-    match tls {
-        Some(tls) => {
-            let stream = tls.connector.connect(tls.name.clone(), tcp).await.ok()?;
-            handshake(stream, stop).await
-        }
-        None => handshake(tcp, stop).await,
-    }
+    http_client::connect(addr, tls, stop).await.ok()
 }
 
 /// Sends one request and drains the body. Returns status, body bytes and
@@ -548,15 +424,10 @@ pub async fn run(p: HttpBenchParams, ctx: &Ctx) -> Result<HttpBenchSummary> {
     let ip = util::resolve_host(&target.host, &ctx.cancel).await?;
     let addr = SocketAddr::new(ip, target.port);
     let tls = if target.https {
-        let name = ServerName::try_from(target.host.clone())
-            .map_err(|_| invalid(format!("invalid TLS host name: {}", target.host)))?;
         if p.insecure {
             ctx.log("TLS certificate verification is off");
         }
-        Some(Arc::new(Tls {
-            connector: tls_connector(p.insecure)?,
-            name,
-        }))
+        Some(Arc::new(Tls::new(&target.host, p.insecure)?))
     } else {
         None
     };

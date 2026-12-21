@@ -16,6 +16,9 @@ import type {
   PingSummary,
   PortscanItem,
   PortscanSummary,
+  SpeedtestItem,
+  SpeedtestPhase,
+  SpeedtestSummary,
   SummaryMap,
   TaskKind,
   TaskStatus,
@@ -26,7 +29,7 @@ import type {
   WhoisItem,
   WhoisSummary,
 } from './ipc'
-import { fmtBytes, fmtDateTime, fmtDuration, fmtMs, fmtPct, fmtRate } from './format'
+import { fmtBytes, fmtDateTime, fmtDuration, fmtMbps, fmtMs, fmtPct, fmtRate } from './format'
 import { freeIps, rangeLabel, toRanges } from './net'
 
 export interface Report {
@@ -302,7 +305,62 @@ function buildToolReport(input: ReportInput): Report {
         text: lines.length ? lines.join('\n') : undefined,
       }
     }
+    case 'speedtest': {
+      const items = input.items as SpeedtestItem[]
+      const s = input.summary as SpeedtestSummary | null
+      return {
+        ...base,
+        summary: s ? speedtestSummary(s) : [],
+        columns: [t('speedtest.phase'), t('speedtest.time'), t('speedtest.value'), t('speedtest.data'), t('speedtest.note')],
+        rows: items.map((i) =>
+          i.phase === 'ping'
+            ? [t('speedtest.ping'), `#${i.seq}`, i.rttMs === null ? t('speedtest.noReply') : fmtMs(i.rttMs), '-', '-']
+            : [
+                t(`speedtest.${i.phase}`),
+                `${i.t.toFixed(2)} s`,
+                fmtMbps(i.mbps),
+                fmtBytes(i.bytes),
+                i.warmup ? t('speedtest.warmup') : '-',
+              ],
+        ),
+      }
+    }
   }
+}
+
+function speedtestSummary(s: SpeedtestSummary): [string, string][] {
+  const rows: [string, string][] = [
+    [t('speedtest.server'), dash(s.server)],
+    [t('speedtest.protocol'), s.protocol === 'http' ? 'HTTP' : 'iperf3'],
+    [t('speedtest.host'), dash(s.host)],
+    [t('speedtest.ip'), dash(s.ip)],
+  ]
+  if (s.ping) {
+    rows.push(
+      [t('speedtest.pingMethod'), s.ping.method.toUpperCase()],
+      [t('speedtest.replies'), `${s.ping.received}/${s.ping.sent}`],
+      [t('ping.min'), fmtMs(s.ping.minMs)],
+      [t('ping.avg'), fmtMs(s.ping.avgMs)],
+      [t('ping.max'), fmtMs(s.ping.maxMs)],
+      [t('ping.jitter'), fmtMs(s.ping.jitterMs)],
+    )
+  }
+  const phase = (name: string, p: SpeedtestPhase) => {
+    rows.push(
+      [name, fmtMbps(p.mbps)],
+      [t('speedtest.phaseData', { phase: name }), fmtBytes(p.bytes)],
+      [t('speedtest.phaseDuration', { phase: name }), fmtDuration(p.durationMs)],
+      [t('speedtest.phaseStreams', { phase: name }), String(p.streams)],
+    )
+    if (p.retransmits !== null && p.retransmits !== undefined) {
+      rows.push([t('speedtest.retransmits', { phase: name }), String(p.retransmits)])
+    }
+    if (p.error) rows.push([t('speedtest.phaseError', { phase: name }), p.error])
+  }
+  if (s.download) phase(t('speedtest.download'), s.download)
+  if (s.upload) phase(t('speedtest.upload'), s.upload)
+  rows.push([t('speedtest.dataUsed'), fmtBytes(s.bytesTotal)])
+  return rows
 }
 
 /** Add open ports known only from the summary (large scans stream open ports only). */

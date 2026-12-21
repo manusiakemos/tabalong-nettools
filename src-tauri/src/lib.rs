@@ -92,6 +92,18 @@ fn redact_httpbench(params: &Value) -> Value {
     out
 }
 
+/// Speed Test params as stored in history: `user:password@` is removed from
+/// every URL. The rest (URLs, host, port) stays so the test can be rerun.
+fn redact_speedtest(params: &Value) -> Value {
+    let mut out = params.clone();
+    for key in ["downloadUrl", "uploadUrl", "pingUrl"] {
+        if let Some(u) = out.get(key).and_then(Value::as_str) {
+            out[key] = Value::String(strip_userinfo(u));
+        }
+    }
+    out
+}
+
 impl Collector {
     fn push(&mut self, kind: ToolKind, event: &TaskEvent) {
         match event {
@@ -138,10 +150,16 @@ async fn task_start(
     if kind == ToolKind::Httpbench && state.tasks().values().any(|t| t.kind == ToolKind::Httpbench) {
         return Err("an HTTP Benchmark is already running".into());
     }
+    // Two speed tests at once would share the link and halve each other.
+    if kind == ToolKind::Speedtest && state.tasks().values().any(|t| t.kind == ToolKind::Speedtest) {
+        return Err("a Speed Test is already running".into());
+    }
     let id = uuid::Uuid::new_v4().to_string();
     let started_at = db::now_ms();
     let (stored_target, stored_params) = match kind {
         ToolKind::Httpbench => (strip_userinfo(target.trim()), redact_httpbench(&params)),
+        // The Speed Test target is a profile label or a host, not a URL.
+        ToolKind::Speedtest => (target.trim().to_string(), redact_speedtest(&params)),
         ToolKind::Ssh => (target.trim().to_string(), ssh::redact_params(&params)),
         _ => (target.trim().to_string(), params.clone()),
     };
@@ -490,5 +508,24 @@ mod tests {
         assert_eq!(r["connections"], 8);
         assert_eq!(strip_userinfo("example.com/a@b"), "example.com/a@b");
         assert_eq!(strip_userinfo("u@example.com"), "example.com");
+    }
+
+    #[test]
+    fn speedtest_history_drops_url_credentials() {
+        let params = json!({
+            "protocol": "http",
+            "downloadUrl": "https://u:p@speed.example.com/backend/garbage.php?ckSize=100",
+            "uploadUrl": "https://speed.example.com/backend/empty.php",
+            "pingUrl": "",
+            "streams": 4,
+        });
+        let r = redact_speedtest(&params);
+        assert_eq!(
+            r["downloadUrl"],
+            "https://speed.example.com/backend/garbage.php?ckSize=100"
+        );
+        assert_eq!(r["uploadUrl"], "https://speed.example.com/backend/empty.php");
+        assert_eq!(r["pingUrl"], "");
+        assert_eq!(r["streams"], 4);
     }
 }

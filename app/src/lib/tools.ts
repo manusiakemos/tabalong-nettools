@@ -1,5 +1,5 @@
 import type { Component } from 'vue'
-import { Activity, FileSearch, Gauge, Globe, History, KeyRound, Network, Radar, Route, Server, Settings, Sparkles, SquareTerminal } from 'lucide-vue-next'
+import { Activity, CircleGauge, FileSearch, Gauge, Globe, History, KeyRound, Network, Radar, Route, Server, Settings, Sparkles, SquareTerminal } from 'lucide-vue-next'
 import type { TaskKind } from './ipc'
 import { isDesktop } from './platform'
 
@@ -25,6 +25,7 @@ const ALL_TOOLS: ToolMeta[] = [
   { kind: 'ssh', route: 'ssh', path: '/ssh', icon: KeyRound, usesPort: true },
   { kind: 'lanscan', route: 'lanscan', path: '/lanscan', icon: Network },
   { kind: 'httpbench', route: 'httpbench', path: '/httpbench', icon: Gauge, usesPort: true, desktopOnly: true },
+  { kind: 'speedtest', route: 'speedtest', path: '/speedtest', icon: CircleGauge },
 ]
 
 /** Tools available on this platform; every menu reads this list. */
