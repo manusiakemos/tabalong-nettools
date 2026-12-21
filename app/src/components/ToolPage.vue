@@ -19,6 +19,8 @@ const props = defineProps<{
   savePort?: number | null
   startLabel?: string
   hideAdvanced?: boolean
+  /** progress line, for tools whose done/total are not item counts */
+  formatProgress?: (done: number, total: number) => string
 }>()
 const emit = defineEmits<{ start: [] }>()
 const { t } = useI18n()
@@ -100,7 +102,13 @@ const report = () =>
       aria-live="polite"
     >
       <div class="flex items-baseline justify-between gap-3 text-xs text-on-surface-variant">
-        <span class="font-mono tabular">{{ t('task.progress', { done: task.progress.done, total: task.progress.total }) }}</span>
+        <span class="font-mono tabular">
+          {{
+            formatProgress
+              ? formatProgress(task.progress.done, task.progress.total)
+              : t('task.progress', { done: task.progress.done, total: task.progress.total })
+          }}
+        </span>
         <span v-if="task.running && task.progress.etaMs !== null" class="tabular">
           {{ t('task.eta', { eta: fmtDuration(task.progress.etaMs) }) }}
         </span>

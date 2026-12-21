@@ -6,6 +6,7 @@
 //! every 200 ms so a stop request finishes in well under a second.
 
 pub mod dns;
+pub mod http_client;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod httpbench;
 pub mod icmp;
@@ -14,6 +15,7 @@ pub mod netinfo;
 pub mod ping;
 pub mod portscan;
 pub mod services;
+pub mod speedtest;
 pub mod ssh;
 pub mod telnet;
 pub mod traceroute;
@@ -163,6 +165,7 @@ pub enum ToolKind {
     Ssh,
     Lanscan,
     Httpbench,
+    Speedtest,
 }
 
 /// HTTP Benchmark is compiled for desktop targets only.
@@ -180,6 +183,7 @@ impl ToolKind {
             ToolKind::Ssh => "ssh",
             ToolKind::Lanscan => "lanscan",
             ToolKind::Httpbench => "httpbench",
+            ToolKind::Speedtest => "speedtest",
         }
     }
 }
@@ -251,6 +255,7 @@ pub async fn run_tool(kind: ToolKind, raw: Value, ctx: &Ctx, interactive: Option
             let _ = raw;
             Err(Error::Other("HTTP Benchmark is only available on desktop".into()))
         }
+        ToolKind::Speedtest => summary(speedtest::run(params(raw)?, ctx).await?),
     }
 }
 

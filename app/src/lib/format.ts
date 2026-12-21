@@ -44,6 +44,18 @@ export function fmtRate(v: number | null | undefined): string {
   return v >= 100 ? Math.round(v).toLocaleString('en-US') : v.toFixed(1)
 }
 
+/** A measured figure without unit: one decimal below 100, whole numbers above. */
+export function fmtFigure(v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return '-'
+  return v >= 100 ? String(Math.round(v)) : v.toFixed(1)
+}
+
+/** Megabits per second (10^6 bits). */
+export function fmtMbps(v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return '-'
+  return `${fmtFigure(v)} Mbps`
+}
+
 export function fmtDateTime(ms: number): string {
   return new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(ms))
 }

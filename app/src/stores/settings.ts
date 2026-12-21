@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { reactive, ref, watch } from 'vue'
-import { isTauri, settingSet, settingsGet, type AiProvider } from '@/lib/ipc'
+import { isTauri, settingSet, settingsGet, type AiProvider, type SpeedtestServer } from '@/lib/ipc'
 import { setLocale, type Locale } from '@/i18n'
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -29,6 +29,10 @@ export interface Settings {
   aiConsent: string[]
   /** SSH assistant: type commands into the terminal (default) or run them on a separate channel */
   aiSshMode: 'terminal' | 'exec'
+  /** Speed Test server profiles; starts empty, there is no built-in server */
+  speedtestServers: SpeedtestServer[]
+  /** id of the selected Speed Test profile */
+  speedtestActive: string
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -48,6 +52,8 @@ export const DEFAULT_SETTINGS: Settings = {
   aiActive: '',
   aiConsent: [],
   aiSshMode: 'terminal',
+  speedtestServers: [],
+  speedtestActive: '',
 }
 
 const LS_KEY = 'nettools.settings.dev'
@@ -71,6 +77,24 @@ function isAiProvider(x: unknown): x is AiProvider {
     (p.kind === 'openai' || p.kind === 'anthropic' || p.kind === 'gemini') &&
     typeof p.baseUrl === 'string' &&
     typeof p.model === 'string'
+  )
+}
+
+function isSpeedtestServer(x: unknown): x is SpeedtestServer {
+  const p = x as SpeedtestServer
+  return (
+    !!p &&
+    typeof p.id === 'string' &&
+    typeof p.label === 'string' &&
+    (p.protocol === 'http' || p.protocol === 'iperf3') &&
+    typeof p.downloadUrl === 'string' &&
+    typeof p.uploadUrl === 'string' &&
+    typeof p.pingUrl === 'string' &&
+    typeof p.insecure === 'boolean' &&
+    typeof p.host === 'string' &&
+    Number.isInteger(p.port) &&
+    p.port >= 1 &&
+    p.port <= 65535
   )
 }
 
@@ -104,18 +128,28 @@ function parse(raw: Record<string, string>): Partial<Settings> {
   out.aiConsent = jsonArray(raw.aiConsent)?.filter((x): x is string => typeof x === 'string')
   if (raw.aiActive) out.aiActive = raw.aiActive
   if (raw.aiSshMode === 'exec' || raw.aiSshMode === 'terminal') out.aiSshMode = raw.aiSshMode
+  out.speedtestServers = jsonArray(raw.speedtestServers)?.filter(isSpeedtestServer)
+  if (raw.speedtestActive) out.speedtestActive = raw.speedtestActive
   for (const k of Object.keys(out) as (keyof Settings)[]) if (out[k] === undefined) delete out[k]
   return out
 }
 
 function serialize<K extends keyof Settings>(key: K, value: Settings[K]): string {
-  if (key === 'customResolvers' || key === 'aiProviders' || key === 'aiConsent') return JSON.stringify(value)
+  if (key === 'customResolvers' || key === 'aiProviders' || key === 'aiConsent' || key === 'speedtestServers') {
+    return JSON.stringify(value)
+  }
   if (key === 'acceptedTerms' || key === 'ipFlags' || key === 'autoUpdate' || key === 'aiEnabled') return value ? '1' : '0'
   return String(value)
 }
 
 export const useSettingsStore = defineStore('settings', () => {
-  const values = reactive<Settings>({ ...DEFAULT_SETTINGS, customResolvers: [], aiProviders: [], aiConsent: [] })
+  const values = reactive<Settings>({
+    ...DEFAULT_SETTINGS,
+    customResolvers: [],
+    aiProviders: [],
+    aiConsent: [],
+    speedtestServers: [],
+  })
   const loaded = ref(false)
   const systemDark = ref(window.matchMedia('(prefers-color-scheme: dark)').matches)
 
@@ -172,5 +206,34 @@ export const useSettingsStore = defineStore('settings', () => {
     if (values.dnsResolver === ip) await set('dnsResolver', 'system')
   }
 
-  return { values, loaded, load, set, addCustomResolver, removeCustomResolver }
+  /** Adds (id '') or replaces a Speed Test profile and selects it. */
+  async function saveSpeedtestServer(server: SpeedtestServer): Promise<SpeedtestServer> {
+    const saved = { ...server, id: server.id || crypto.randomUUID() }
+    const list = values.speedtestServers
+    await set(
+      'speedtestServers',
+      list.some((s) => s.id === saved.id) ? list.map((s) => (s.id === saved.id ? saved : s)) : [...list, saved],
+    )
+    await set('speedtestActive', saved.id)
+    return saved
+  }
+
+  async function removeSpeedtestServer(id: string) {
+    await set(
+      'speedtestServers',
+      values.speedtestServers.filter((s) => s.id !== id),
+    )
+    if (values.speedtestActive === id) await set('speedtestActive', values.speedtestServers[0]?.id ?? '')
+  }
+
+  return {
+    values,
+    loaded,
+    load,
+    set,
+    addCustomResolver,
+    removeCustomResolver,
+    saveSpeedtestServer,
+    removeSpeedtestServer,
+  }
 })
