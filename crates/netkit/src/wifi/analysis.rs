@@ -168,8 +168,10 @@ pub fn analyze(networks: &mut [Network]) -> Analysis {
 
 /// Two names broadcast by one radio (e.g. a router's guest network): the same
 /// channel span and BSSIDs that differ only in the low bits, allowing for the
-/// locally administered bit many vendors set on the extra addresses. They
-/// share one transmitter, so they do not compete with each other.
+/// locally administered bit many vendors set on the extra addresses, or only in
+/// the first byte when that bit is set on one of them (further names of UniFi
+/// and OpenWrt access points). They share one transmitter, so they do not
+/// compete with each other.
 pub fn same_radio(a: &Network, b: &Network) -> bool {
     if a.band != b.band || a.primary_mhz != b.primary_mhz || a.low_mhz != b.low_mhz || a.high_mhz != b.high_mhz {
         return false;
@@ -180,7 +182,9 @@ pub fn same_radio(a: &Network, b: &Network) -> bool {
     ) else {
         return false;
     };
-    x != y && x[0] | 0x02 == y[0] | 0x02 && x[1..5] == y[1..5] && x[5] & 0xf0 == y[5] & 0xf0
+    let low_bits = x[0] | 0x02 == y[0] | 0x02 && x[5] & 0xf0 == y[5] & 0xf0;
+    let first_byte = (x[0] | y[0]) & 0x02 != 0 && x[5] == y[5];
+    x != y && x[1..5] == y[1..5] && (low_bits || first_byte)
 }
 
 /// Candidate blocks of a band at a width: (first channel, center channel).
@@ -486,12 +490,16 @@ mod tests {
                 ap(ME, "Rumah", 2412, 20, -45),
                 ap("00:11:22:33:44:f1", "Jauh", 2412, 20, -50), // other high nibble
                 ap("00:11:22:33:44:02", "Lain", 2437, 20, -50), // other channel
+                ap("f2:11:22:33:44:01", "Tamu", 2412, 20, -50), // first byte, locally administered
+                ap("a0:11:22:33:44:01", "Beda", 2412, 20, -50), // first byte, another vendor
             ],
             None,
         );
         assert!(!same_radio(&list[0], &list[1]));
         assert!(!same_radio(&list[0], &list[2]));
         assert!(!same_radio(&list[0], &list[0]));
+        assert!(same_radio(&list[0], &list[3]));
+        assert!(!same_radio(&list[0], &list[4]));
     }
 
     #[test]

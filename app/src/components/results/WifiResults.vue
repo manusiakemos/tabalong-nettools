@@ -67,14 +67,16 @@ const graphPanel = ref<HTMLElement | null>(null)
 const revealGraph = () => graphPanel.value?.scrollIntoView({ block: 'start' })
 
 const ratingsPanel = ref<HTMLElement | null>(null)
-/** The panels above the ratings change height with the band; keep the tapped tabs in place. */
-async function setBandFromRatings(b: WifiBand) {
-  const el = ratingsPanel.value
+const listPanel = ref<HTMLElement | null>(null)
+/** The interference panel changes height with the band; keep what was tapped below it in place. */
+async function keepInPlace(el: HTMLElement | null, change: () => void) {
   const top = el?.getBoundingClientRect().top ?? 0
-  band.value = b
+  change()
   await nextTick()
   if (el) el.closest('main')?.scrollBy({ top: el.getBoundingClientRect().top - top, behavior: 'instant' })
 }
+const setBandFromRatings = (b: WifiBand) => keepInPlace(ratingsPanel.value, () => (band.value = b))
+const selectFromList = (id: string | null) => keepInPlace(listPanel.value, () => select(id))
 
 async function openLocationSettings() {
   try {
@@ -97,12 +99,12 @@ async function openLocationSettings() {
       <p class="text-on-surface-variant">{{ t('wifi.namesHiddenBody') }}</p>
       <Button size="sm" variant="outline" @click="openLocationSettings">{{ t('wifi.openSettings') }}</Button>
     </div>
+    <!-- Above the stale note: the signal of the link is live even when the scan is not. -->
+    <WifiConnection v-if="connection" :connection="connection" :has-overlaps="overlaps.length > 0" />
     <p v-if="latest.stale" role="note" class="flex items-start gap-3 rounded-md bg-surface-container px-5 py-3 text-sm text-on-surface-variant">
       <span class="mt-1.5 size-2 shrink-0 rounded-full bg-accent-yellow" aria-hidden="true" />
       {{ t('wifi.stale') }}
     </p>
-
-    <WifiConnection v-if="connection" :connection="connection" :has-overlaps="overlaps.length > 0" />
 
     <div v-if="!networks.length" class="rounded-lg bg-surface-container">
       <EmptyState :icon="Wifi" :title="t('wifi.noNetworks')" :hint="t('wifi.noNetworksHint')" />
@@ -179,14 +181,16 @@ async function openLocationSettings() {
         </div>
       </div>
 
-      <WifiNetworkList
-        :networks="networks"
-        :connected-id="connected?.id ?? null"
-        :selected-id="selectedId"
-        @select="select"
-        @hover="hoverId = $event"
-        @reveal="revealGraph"
-      />
+      <div ref="listPanel">
+        <WifiNetworkList
+          :networks="networks"
+          :connected-id="connected?.id ?? null"
+          :selected-id="selectedId"
+          @select="selectFromList"
+          @hover="hoverId = $event"
+          @reveal="revealGraph"
+        />
+      </div>
     </template>
   </template>
 </template>

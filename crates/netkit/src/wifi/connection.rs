@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use super::model::mhz_channel;
+use super::model::{clean_bssid, mhz_channel};
 use super::{Analysis, Band, CurrentLink, Network};
 
 /// An overlapping network closer than this to our own signal drowns part of it.
@@ -93,7 +93,9 @@ pub(super) fn describe(link: &CurrentLink, networks: &[Network], analysis: &Anal
     Connection {
         id: net.map(|n| n.id.clone()),
         ssid: net.and_then(|n| n.ssid.clone()).or_else(|| link.ssid.clone()),
-        bssid: net.and_then(|n| n.bssid.clone()).or_else(|| link.bssid.clone()),
+        bssid: net
+            .and_then(|n| n.bssid.clone())
+            .or_else(|| clean_bssid(link.bssid.as_deref())),
         band: net.map(|n| n.band).or(link_band),
         channel: net.map(|n| n.channel).or(link_channel),
         width_mhz: net.map(|n| n.width_mhz),
@@ -123,7 +125,8 @@ mod tests {
 
     fn link(rssi: Option<i32>) -> CurrentLink {
         CurrentLink {
-            bssid: Some(ME.into()),
+            // macOS drops leading zeros.
+            bssid: Some("0:11:22:33:44:1".into()),
             ssid: Some("Kantor".into()),
             primary_mhz: Some(5180),
             rssi_dbm: rssi,
@@ -212,6 +215,20 @@ mod tests {
     }
 
     #[test]
+    fn other_names_of_the_same_access_point_do_not_count() {
+        let c = connection(
+            vec![
+                ap(ME, 5180, -50),
+                ap("02:11:22:33:44:01", 5180, -50),
+                ap("06:11:22:33:44:01", 5180, -51),
+                ap("f2:11:22:33:44:01", 5180, -49),
+            ],
+            link(Some(-50)),
+        );
+        assert_eq!((c.interferers, c.quality), (Some(0), Some(Quality::Excellent)));
+    }
+
+    #[test]
     fn poor_stays_poor() {
         let c = connection(
             vec![ap(ME, 5180, -80), ap("a0:11:22:33:44:02", 5180, -60)],
@@ -225,7 +242,7 @@ mod tests {
         let c = connection(vec![ap("a0:11:22:33:44:02", 5180, -40)], link(Some(-65)));
         assert_eq!((c.id, c.width_mhz, c.interferers), (None, None, None));
         assert_eq!((c.band, c.channel), (Some(Band::G5), Some(36)));
-        assert_eq!(c.ssid.as_deref(), Some("Kantor"));
+        assert_eq!((c.ssid.as_deref(), c.bssid.as_deref()), (Some("Kantor"), Some(ME)));
         assert_eq!((c.rssi_dbm, c.quality), (Some(-65), Some(Quality::Good)));
 
         let c = connection(vec![], link(Some(-127)));

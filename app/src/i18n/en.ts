@@ -571,7 +571,7 @@ const en: typeof id = {
     you: 'You',
     hidden: '(hidden)',
     missed: 'not seen for {n} rounds',
-    connectionTitle: 'Your connection now',
+    connectionTitle: 'Your connection',
     connectionHelp: 'This rates the link to the router, not your internet speed.',
     signalUnknown: 'The system does not report the signal strength of this connection.',
     quality: { excellent: 'Very good', good: 'Good', fair: 'Fair', poor: 'Poor' },
@@ -583,7 +583,7 @@ const en: typeof id = {
     },
     around: {
       none: 'No other network overlaps your channel.',
-      weaker: 'The other networks overlapping your channel are much weaker.',
+      weaker: 'The other overlapping networks are much weaker, but the channel is still shared with them.',
       crowded: 'Networks overlapping your channel that are about as strong as yours or stronger: {n}.',
       unknown: 'Interference is not calculated because this network is not in the scan results.',
     },
@@ -596,7 +596,7 @@ const en: typeof id = {
     notConnected:
       'The network this device is using was not detected, so interference with your network is not calculated. Select a network on the map or in the list to see what overlaps it.',
     verdictStrong: '{n} networks interfere with your channel',
-    verdictWeak: 'Only weak signals overlap you, so the effect is small',
+    verdictWeak: 'All overlapping networks have a weak signal',
     verdictClear: 'No other network overlaps your channel',
     verdictCounts: '{co} on the same channel, {part} partly overlapping',
     trackHint: 'The hatched part of each bar is the share of your channel it also uses.',

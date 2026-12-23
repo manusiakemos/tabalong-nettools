@@ -569,7 +569,7 @@ export default {
     you: 'Anda',
     hidden: '(tersembunyi)',
     missed: 'tidak terlihat {n} ronde',
-    connectionTitle: 'Koneksi Anda sekarang',
+    connectionTitle: 'Koneksi Anda',
     connectionHelp: 'Penilaian ini untuk sambungan ke router, bukan kecepatan internet.',
     signalUnknown: 'Sistem tidak melaporkan kekuatan sinyal koneksi ini.',
     quality: { excellent: 'Sangat bagus', good: 'Bagus', fair: 'Cukup', poor: 'Kurang bagus' },
@@ -581,7 +581,7 @@ export default {
     },
     around: {
       none: 'Tidak ada jaringan lain yang menumpuk saluran Anda.',
-      weaker: 'Jaringan lain yang menumpuk saluran Anda jauh lebih lemah.',
+      weaker: 'Jaringan lain yang menumpuk jauh lebih lemah, tetapi salurannya tetap dipakai bersama.',
       crowded: '{n} jaringan yang menumpuk saluran Anda hampir sekuat sinyal Anda atau lebih kuat.',
       unknown: 'Gangguan tidak dihitung karena jaringan ini tidak ada di hasil pindai.',
     },
@@ -594,7 +594,7 @@ export default {
     notConnected:
       'Jaringan yang sedang dipakai perangkat ini tidak terdeteksi, jadi gangguan terhadap jaringan Anda tidak dihitung. Pilih jaringan di peta atau daftar untuk melihat siapa yang menumpuk dengannya.',
     verdictStrong: '{n} jaringan mengganggu saluran Anda',
-    verdictWeak: 'Hanya sinyal lemah yang menumpuk, dampaknya kecil',
+    verdictWeak: 'Jaringan yang menumpuk semuanya bersinyal lemah',
     verdictClear: 'Tidak ada jaringan lain yang menumpuk saluran Anda',
     verdictCounts: '{co} di saluran sama, {part} tumpang tindih sebagian',
     trackHint: 'Arsiran pada batang menunjukkan bagian saluran Anda yang ikut dipakai.',
