@@ -10,6 +10,7 @@ pub mod http_client;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod httpbench;
 pub mod icmp;
+pub mod ipinfo;
 pub mod lanscan;
 pub mod netinfo;
 pub mod ping;
@@ -168,6 +169,7 @@ pub enum ToolKind {
     Httpbench,
     Wifi,
     Speedtest,
+    Ipinfo,
 }
 
 /// HTTP Benchmark is compiled for desktop targets only.
@@ -187,6 +189,7 @@ impl ToolKind {
             ToolKind::Httpbench => "httpbench",
             ToolKind::Wifi => "wifi",
             ToolKind::Speedtest => "speedtest",
+            ToolKind::Ipinfo => "ipinfo",
         }
     }
 }
@@ -217,7 +220,11 @@ pub struct SshHooks {
 /// Runs one tool. `interactive` is only used by Telnet and SSH.
 pub async fn run_tool(kind: ToolKind, raw: Value, ctx: &Ctx, interactive: Option<Interactive>) -> Result<Value> {
     #[cfg(target_os = "android")]
-    if !matches!(kind, ToolKind::Dns | ToolKind::Whois | ToolKind::Wifi) && util::local_network_blocked() {
+    if !matches!(
+        kind,
+        ToolKind::Dns | ToolKind::Whois | ToolKind::Wifi | ToolKind::Ipinfo
+    ) && util::local_network_blocked()
+    {
         ctx.log(
             "Android is blocking local network access. To reach devices on your Wi-Fi/LAN, \
              allow the Nearby devices permission for this app in system Settings.",
@@ -260,6 +267,7 @@ pub async fn run_tool(kind: ToolKind, raw: Value, ctx: &Ctx, interactive: Option
             Err(Error::Other("HTTP Benchmark is only available on desktop".into()))
         }
         ToolKind::Speedtest => summary(speedtest::run(params(raw)?, ctx).await?),
+        ToolKind::Ipinfo => summary(ipinfo::run(params(raw)?, ctx).await?),
     }
 }
 

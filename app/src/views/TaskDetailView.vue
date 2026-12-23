@@ -14,6 +14,8 @@ import TracerouteResults from '@/components/results/TracerouteResults.vue'
 import DnsResults from '@/components/results/DnsResults.vue'
 import PortscanResults from '@/components/results/PortscanResults.vue'
 import WhoisResults from '@/components/results/WhoisResults.vue'
+import IpinfoResults from '@/components/results/IpinfoResults.vue'
+import IpinfoNotice from '@/components/results/IpinfoNotice.vue'
 import LanscanResults from '@/components/results/LanscanResults.vue'
 import HttpbenchResults from '@/components/results/HttpbenchResults.vue'
 import WifiResults from '@/components/results/WifiResults.vue'
@@ -90,6 +92,8 @@ const telnetStats = computed(() => {
   ]
 })
 
+/** Tools with their own error codes explain them in their own notice. */
+const notice = computed(() => (row.value?.kind === 'wifi' ? WifiNotice : row.value?.kind === 'ipinfo' ? IpinfoNotice : TaskNotice))
 const storedLogs = computed(() => row.value?.result?.logs ?? [])
 
 /** Nested params (SSH `auth`) shown as `key=value` pairs. Secrets are never stored. */
@@ -181,7 +185,7 @@ async function remove() {
             <dd class="mt-0.5 font-mono tabular">{{ fmtDuration(row.durationMs) }}</dd>
           </div>
         </dl>
-        <details class="group text-sm">
+        <details v-if="paramsList.length" class="group text-sm">
           <summary
             class="state-layer -ml-3 inline-flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-full px-3 text-on-surface-variant hover:text-on-surface medium:min-h-9 [&::-webkit-details-marker]:hidden"
           >
@@ -217,7 +221,7 @@ async function remove() {
       </p>
 
       <component
-        :is="row.kind === 'wifi' ? WifiNotice : TaskNotice"
+        :is="notice"
         v-if="row.status === 'error' || row.status === 'cancelled' || storedLogs.length"
         :status="row.status === 'error' || row.status === 'cancelled' ? row.status : null"
         :error="row.result?.error ?? null"
@@ -229,6 +233,7 @@ async function remove() {
       <DnsResults v-else-if="row.kind === 'dns'" :items="items" :summary="summary" />
       <PortscanResults v-else-if="row.kind === 'portscan'" :items="items" :summary="summary" />
       <WhoisResults v-else-if="row.kind === 'whois'" :items="items" :summary="summary" :query="row.target" />
+      <IpinfoResults v-else-if="row.kind === 'ipinfo'" :items="items" :summary="summary" />
       <LanscanResults v-else-if="row.kind === 'lanscan'" :items="items" :summary="summary" :status="row.status" />
       <HttpbenchResults v-else-if="row.kind === 'httpbench'" :items="items" :summary="summary" />
       <WifiResults v-else-if="row.kind === 'wifi'" :items="items" />

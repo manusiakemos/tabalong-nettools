@@ -1,6 +1,6 @@
 # Tabalong NetTools
 
-Alat diagnostik jaringan untuk iOS, Android, Windows, dan macOS: Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, SSH/SFTP (dengan mode layar penuh), LAN Scan, HTTP Benchmark, Speed Test (ke server LibreSpeed, web, atau iperf3 milik sendiri), Wi-Fi Analyzer (melihat jaringan Wi-Fi yang saluran atau lebar kanalnya tumpang tindih, plus saran saluran; macOS, Windows, Android), My Server List, Recent Tasks, dan asisten AI opsional dengan kunci API milik pengguna sendiri (BYOK: OpenAI, Anthropic, Gemini, Grok, atau server kompatibel OpenAI seperti Ollama, 9Router, dan OmniRoute) yang bisa menjalankan perintah langsung di terminal SSH (terlihat, perintah hanya-baca otomatis, lainnya dengan persetujuan), serta menjadi asisten DevOps di layar Asisten AI: mengelola Daftar Server lewat prompt dan menjalankan satu perintah di banyak server sekaligus per grup, tag, atau nama (mis. cek dan pasang update apt di semua server grup Proxmox) memakai kredensial SSH tersimpan. Lihat [PRD.md](PRD.md) untuk lingkup produk dan [docs/ipc.md](docs/ipc.md) untuk kontrak UI dan backend. Rilis: [desktop](docs/release.md), [Android dan iOS](docs/release-mobile.md), [bahan halaman toko](docs/store-listing.md).
+Alat diagnostik jaringan untuk iOS, Android, Windows, dan macOS: Ping, Trace Route, DNS Lookup, Port Scan, Whois, IP Saya & Lokasi IP (IP publik perangkat dan perkiraan lokasi sebuah IP atau domain), Telnet, SSH/SFTP (dengan mode layar penuh), LAN Scan, HTTP Benchmark, Speed Test (ke server LibreSpeed, web, atau iperf3 milik sendiri), Wi-Fi Analyzer (melihat jaringan Wi-Fi yang saluran atau lebar kanalnya tumpang tindih, plus saran saluran; macOS, Windows, Android), My Server List, Recent Tasks, dan asisten AI opsional dengan kunci API milik pengguna sendiri (BYOK: OpenAI, Anthropic, Gemini, Grok, atau server kompatibel OpenAI seperti Ollama, 9Router, dan OmniRoute) yang bisa menjalankan perintah langsung di terminal SSH (terlihat, perintah hanya-baca otomatis, lainnya dengan persetujuan), serta menjadi asisten DevOps di layar Asisten AI: mengelola Daftar Server lewat prompt dan menjalankan satu perintah di banyak server sekaligus per grup, tag, atau nama (mis. cek dan pasang update apt di semua server grup Proxmox) memakai kredensial SSH tersimpan. Lihat [PRD.md](PRD.md) untuk lingkup produk dan [docs/ipc.md](docs/ipc.md) untuk kontrak UI dan backend. Rilis: [desktop](docs/release.md), [Android dan iOS](docs/release-mobile.md), [bahan halaman toko](docs/store-listing.md).
 
 ## Pasang
 
@@ -57,6 +57,7 @@ CI (`.github/workflows/ci.yml`) menjalankan semuanya di Linux, plus clippy dan t
 ## Pihak ketiga
 
 - Gambar bendera di Windows memakai font Twemoji Country Flags dari paket [`country-flag-emoji-polyfill`](https://github.com/talkjs/country-flag-emoji-polyfill) (kode: MIT, TalkJS). Grafis bendera dari [Twemoji](https://github.com/twitter/twemoji), © Twitter, Inc. dan kontributor lain, berlisensi [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Bendera negara dan IP Saya & Lokasi IP memakai [country.is](https://country.is). This product includes GeoLite2 Data created by MaxMind, available from https://www.maxmind.com.
 
 ## Catatan platform
 
@@ -67,4 +68,5 @@ CI (`.github/workflows/ci.yml`) menjalankan semuanya di Linux, plus clippy dan t
 - **Emulator Android** merusak balasan ICMP dari internet dan tidak meneruskan TTL exceeded. Uji Ping ke `10.0.2.2`; Trace Route hanya bisa diuji di perangkat asli.
 - **Speed Test** tidak punya server bawaan: tambahkan server sendiri, misalnya LibreSpeed (`docker run -d -p 8080:8080 ghcr.io/librespeed/speedtest`, lalu base URL `http://<server>:8080/`) atau `iperf3 -s` (port 5201). Untuk LibreSpeed di balik nginx, naikkan `client_max_body_size` agar upload memakai body besar. Server iperf3 hanya melayani satu uji sekaligus.
 - **Bendera negara IP** memanggil `https://api.country.is` dari UI, hanya untuk IP publik, dan bisa dimatikan di Pengaturan.
+- **IP Saya & Lokasi IP** memanggil layanan yang sama dari Rust, hanya saat tombol ditekan. Lokasi berupa perkiraan: sebagian IP (misalnya jaringan seluler) hanya diketahui negaranya, dan sebagian IP infrastruktur (misalnya `1.1.1.1`) tidak punya data sama sekali.
 - **Penyimpanan**: SQLite biasa di direktori data aplikasi (tanpa enkripsi tingkat aplikasi di v1).

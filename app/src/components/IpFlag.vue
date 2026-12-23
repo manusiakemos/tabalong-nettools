@@ -14,17 +14,25 @@ import {
 } from '@/lib/geo'
 import { useSettingsStore } from '@/stores/settings'
 
-const props = defineProps<{ ip?: string | null }>()
+const props = defineProps<{
+  ip?: string | null
+  /** Country already known: shown as is, without a lookup and regardless of the flags setting. */
+  country?: string | null
+}>()
 const { locale } = useI18n()
 const settings = useSettingsStore()
 
-const cc = ref<string | null>(cachedCountry(props.ip))
+const cc = ref<string | null>(props.country ?? cachedCountry(props.ip))
 let token = 0
 
 watch(
-  [() => props.ip, () => settings.values.ipFlags],
-  async ([ip]) => {
+  [() => props.ip, () => settings.values.ipFlags, () => props.country],
+  async ([ip, , country]) => {
     const mine = ++token
+    if (country) {
+      cc.value = country
+      return
+    }
     if (!ipFlagsEnabled()) {
       cc.value = null
       return

@@ -22,6 +22,7 @@ const keepAlive = [
   'DnsView',
   'PortscanView',
   'WhoisView',
+  'IpinfoView',
   'TelnetView',
   'SshView',
   'LanscanView',

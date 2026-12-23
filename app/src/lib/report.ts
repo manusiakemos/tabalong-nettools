@@ -9,6 +9,8 @@ import type {
   DnsSummary,
   HttpbenchItem,
   HttpbenchSummary,
+  IpinfoItem,
+  IpinfoSummary,
   ItemMap,
   LanscanItem,
   LanscanSummary,
@@ -32,6 +34,8 @@ import type {
   WifiSummary,
 } from './ipc'
 import { fmtBytes, fmtDateTime, fmtDuration, fmtMbps, fmtMs, fmtPct, fmtRate } from './format'
+import { countryName } from './geo'
+import { coordinates, networkName, regionName } from './ipinfo'
 import { freeIps, rangeLabel, toRanges } from './net'
 import { WIFI_BANDS, adviceLines, bandLabel, blockLabel, channelAdvice } from './wifi'
 
@@ -192,6 +196,32 @@ function buildToolReport(input: ReportInput): Report {
         columns: [],
         rows: [],
         text: items.map((i) => `### ${i.server}\n\n${i.text.trim()}`).join('\n\n'),
+      }
+    }
+    case 'ipinfo': {
+      const items = input.items as IpinfoItem[]
+      const s = input.summary as IpinfoSummary | null
+      const known = (rows: [string, string | null | undefined][]) =>
+        rows.filter((r): r is [string, string] => typeof r[1] === 'string' && r[1] !== '')
+      return {
+        ...base,
+        summary: [
+          ...items.flatMap((i) =>
+            known([
+              [`IPv${i.version}`, i.ip],
+              [t('ipinfo.country'), i.country ? countryName(i.country, i18n.global.locale.value) : dash(null)],
+              [t('ipinfo.region'), regionName(i)],
+              [t('ipinfo.city'), i.city],
+              [t('ipinfo.network'), networkName(i)],
+              [t('ipinfo.hostname'), i.hostname],
+              [t('ipinfo.timeZone'), i.timeZone],
+              [t('ipinfo.coordinates'), coordinates(i)],
+            ]),
+          ),
+          ...(s?.local ?? []).map((l): [string, string] => [t('ipinfo.localIp', { name: l.name }), l.ip]),
+        ],
+        columns: [],
+        rows: [],
       }
     }
     case 'telnet': {
