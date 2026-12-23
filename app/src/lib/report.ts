@@ -33,7 +33,17 @@ import type {
 } from './ipc'
 import { fmtBytes, fmtDateTime, fmtDuration, fmtMbps, fmtMs, fmtPct, fmtRate } from './format'
 import { freeIps, rangeLabel, toRanges } from './net'
-import { WIFI_BANDS, adviceLines, bandLabel, blockLabel, channelAdvice } from './wifi'
+import {
+  WIFI_BANDS,
+  adviceLines,
+  bandLabel,
+  blockLabel,
+  channelAdvice,
+  connectedNetwork,
+  connectionOf,
+  connectionPlace,
+  connectionVerdict,
+} from './wifi'
 
 export interface Report {
   title: string
@@ -273,12 +283,13 @@ function buildToolReport(input: ReportInput): Report {
       const last = items[items.length - 1]
       const s = input.summary as WifiSummary | null
       const networks = last?.networks ?? []
-      const connectedId = last?.analysis?.connectedId
-      const me = networks.find((n) => (connectedId ? n.id === connectedId : n.connected)) ?? null
-      const mine = me ?? s?.connected ?? null
+      const me = connectedNetwork(last)
+      const connection = last ? connectionOf(last) : null
+      const mine = connection ?? s?.connected ?? null
       const name = (ssid: string | null) => ssid || t('wifi.hidden')
       const channels = last?.analysis?.channels ?? []
       const overlaps = last?.analysis?.overlaps ?? []
+      const verdict = connection && connectionVerdict(connection, overlaps.length > 0, t)
       // Networks not seen this round are stale; `summary.networks` leaves them out too.
       const seen = networks.filter((n) => n.missed === 0)
       const lines: string[] = []
@@ -323,11 +334,15 @@ function buildToolReport(input: ReportInput): Report {
               [t('wifi.report.round'), String(s?.rounds ?? last.round)],
               [
                 t('wifi.report.yours'),
-                mine
-                  ? `${name(mine.ssid)}, ${t('wifi.channelN', { n: mine.channel })}, ${mine.widthMhz} MHz, ${bandLabel(mine.band)}`
-                  : t('wifi.report.none'),
+                mine ? [name(mine.ssid), ...connectionPlace(mine, t)].join(', ') : t('wifi.report.none'),
               ],
-              ...(mine
+              ...(connection && connection.rssiDbm !== null
+                ? [[t('wifi.report.signal'), `${connection.rssiDbm} dBm`] as [string, string]]
+                : []),
+              ...(verdict
+                ? [[t('wifi.report.quality'), `${verdict.title}. ${verdict.detail}`] as [string, string]]
+                : []),
+              ...(me
                 ? [
                     [
                       t('wifi.report.strong'),
