@@ -11,7 +11,7 @@ invoke('task_input', { taskId, data: number[] }) -> void   // Telnet dan SSH: by
 invoke('task_resize', { taskId, cols, rows }) -> void      // Telnet (NAWS) dan SSH (window-change)
 ```
 
-`kind`: `ping | traceroute | dns | portscan | whois | telnet | ssh | lanscan | httpbench | speedtest | wifi` (`httpbench` hanya desktop; di iOS/Android tugas langsung selesai dengan galat. `wifi` hanya macOS, Windows, dan Android; di platform lain tugas selesai dengan galat). Hanya satu `httpbench` dan satu `speedtest` boleh berjalan per aplikasi; `task_start` kedua ditolak. Di Recent Tasks, `params.url` dan `target` disimpan tanpa `user:password@`, dan header `Authorization`, `Proxy-Authorization`, `Cookie`, serta header yang namanya memuat token/secret/api-key/apikey/password dibuang. Untuk `speedtest`, `user:password@` dibuang dari `downloadUrl`, `uploadUrl`, `pingUrl`, dan `target`; URL dan host lainnya tetap disimpan agar bisa dijalankan ulang walau profil servernya sudah dihapus.
+`kind`: `ping | traceroute | dns | portscan | whois | telnet | ssh | lanscan | httpbench | speedtest | wifi | ipinfo` (`httpbench` hanya desktop; di iOS/Android tugas langsung selesai dengan galat. `wifi` hanya macOS, Windows, dan Android; di platform lain tugas selesai dengan galat). Hanya satu `httpbench` dan satu `speedtest` boleh berjalan per aplikasi; `task_start` kedua ditolak. Di Recent Tasks, `params.url` dan `target` disimpan tanpa `user:password@`, dan header `Authorization`, `Proxy-Authorization`, `Cookie`, serta header yang namanya memuat token/secret/api-key/apikey/password dibuang. Untuk `speedtest`, `user:password@` dibuang dari `downloadUrl`, `uploadUrl`, `pingUrl`, dan `target`; URL dan host lainnya tetap disimpan agar bisa dijalankan ulang walau profil servernya sudah dihapus.
 `target`: teks bebas untuk Recent Tasks (biasanya host).
 
 ### TaskEvent (`type` sebagai tag)
@@ -36,6 +36,7 @@ invoke('task_resize', { taskId, cols, rows }) -> void      // Telnet (NAWS) dan 
 | dns | `name, recordTypes: string[], resolver: system/cloudflare/google/<ip>` | `recordType, name, ttl, value` | `resolver, count, elapsedMs` |
 | portscan | `host, ports ("22,80,8000-8100" atau preset web/mail/database/remote/common), timeoutMs, concurrency, grabBanner` | `port, state: open/closed/filtered, service?, banner?, rttMs?` (di atas 1024 port hanya port terbuka yang dikirim) | `ip, scanned, open, closed, filtered, openPorts, elapsedMs` |
 | whois | `query` | `server, text` (satu per server yang ditanya) | `registrar?, created?, updated?, expires?, nameServers[], servers[]` |
+| ipinfo | `query` (IP atau nama host; kosong = IP publik perangkat ini) | satu per alamat: `ip, version: 4/6, found, country?` (ISO 3166-1), `region?` (kode ISO 3166-2 tanpa negara, mis. `KS`), `city?, latitude?, longitude?, accuracyKm?, timeZone?, asn?, org?, hostname?` | `own, host?` (nama yang di-resolve), `local: { name, ip }[]` (IP LAN perangkat, hanya bila `own`) |
 | telnet | `host, port, timeoutMs, cols, rows` | (tidak ada; pakai event `output`) | `bytesIn, bytesOut, durationMs` |
 | ssh | `host, port (22), username, auth: { method: password/key/saved, password?, privateKey? (teks OpenSSH/PEM), passphrase?, credentialId? }, timeoutMs, cols, rows, keepaliveSec (0 = mati)` | (tidak ada; pakai event `output`) | `ip, port, username, authMethod, hostKeyFingerprint, serverVersion?, bytesIn, bytesOut, durationMs` |
 | lanscan | `cidr? (kosong = otomatis), timeoutMs, concurrency, mdns` | `ip, hostname?, mac?, rttMs?, sources: string[], services: string[], isSelf` (upsert per `ip`: host yang sama bisa dikirim ulang saat nama, MAC, atau layanan mDNS diketahui) | `subnet, scanned, found, elapsedMs, interceptedPorts` (port yang dijawab perangkat di jalur atas nama semua alamat; alamat yang hanya menjawab di port itu tidak dihitung aktif maupun `scanned`) |
@@ -73,6 +74,16 @@ invoke('wifi_open_settings', { page: 'location' | 'app' }) -> void
 ```
 
 Desktop: keduanya membuka pengaturan privasi Lokasi (Windows `ms-settings:privacy-location`, macOS Privacy & Security > Location Services). Android: `location` membuka pengaturan Lokasi, `app` membuka info aplikasi (untuk izin yang sudah ditolak permanen). macOS meminta izin Lokasi (`CLLocationManager`) saat tugas `wifi` pertama dimulai; scan pertama itu masih tanpa nama, scan berikutnya setelah izin diberi menampilkan nama. Android meminta izin lokasi presisi saat scan pertama, bukan saat aplikasi dibuka. Lokasi perangkat tidak pernah dibaca; izin itu hanya membuka daftar Wi-Fi.
+
+### IP Saya & Lokasi IP
+
+Data dari `api.country.is` (GeoLite2, layanan yang sama dengan bendera negara), dipanggil dari Rust (`crates/netkit/src/ipinfo.rs`) dengan `?fields=city,subdivision,location,asn`. Permintaan hanya dikirim saat tugas dijalankan pengguna, dan tidak bergantung pada pengaturan `ipFlags`.
+
+- **IP perangkat (`query` kosong):** satu permintaan lewat IPv4 dan satu lewat IPv6, karena server melaporkan alamat asal koneksi. Keluarga yang tidak bisa tersambung dianggap tidak ada di jaringan itu; galat lain (mis. 429) dicatat sebagai `log`. Tugas baru gagal bila keduanya gagal. Bila layanan tidak punya data untuk alamat itu (404), alamatnya dibaca dari `/cdn-cgi/trace` di host yang sama.
+- **IP lain atau nama host:** nama di-resolve di perangkat, lalu paling banyak 8 alamat publik diperiksa. Hanya alamat publik yang dikirim (`is_public`, aturan yang sama dengan `isPublicIp` di `geo.ts`).
+- `found: false` = layanan tidak punya data (mis. `1.1.1.1`). Tanpa wilayah dan kota, koordinat dan zona waktu dibuang karena hanya menunjuk titik tengah negara.
+- `hostname` dari reverse DNS sistem (batas 2 detik); nama dengan karakter selain huruf, angka, `.`, `-`, `_` dibuang.
+- Galat diawali kode: `not-public:` (alamat privat atau khusus; tidak ada yang dikirim), `rate-limited:` (HTTP 429).
 
 ## Data lokal
 
