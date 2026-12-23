@@ -220,7 +220,7 @@ const en: typeof id = {
     locate: 'Find location',
     idleTitle: 'See your public IP or look up where another IP is',
     idleHint:
-      'Your public IP or the IP you enter is sent to api.country.is when you press the button. Local IPs are never sent.',
+      'When you press the button, your public IP, the IP you enter, or the public IPs of the domain you enter are sent to api.country.is. Local IPs are never sent.',
     country: 'Country',
     region: 'Province or region',
     city: 'City',
@@ -503,7 +503,7 @@ const en: typeof id = {
     aboutBody: 'Public network diagnostic tools. Free, no account.',
     privacy: 'Privacy',
     privacyBody:
-      'All task results, saved servers, and settings stay on this device only. The app has no telemetry or analytics. Besides the destinations you enter in the network tools, public IP addresses are sent to api.country.is for two things: to show country flags in results (you can turn this off under Network), and to show your public IP or the location of an IP you enter when you run My IP & IP Location. Local IPs are never sent. On desktop the app also checks the GitHub releases page for a new version (you can turn this off under About); none of your data is sent with it. SSH passwords and private keys you save go into the system keychain, never into the app database. Other local storage in this version is not encrypted by the app; it relies on the operating system\'s built-in encryption.',
+      'All task results, saved servers, and settings stay on this device only. The app has no telemetry or analytics. Besides the destinations you enter in the network tools, public IP addresses are sent to api.country.is for two things: to show country flags in results (you can turn this off under Network), and to show your public IP or the location of an IP or domain you enter when you run My IP & IP Location. Local IPs are never sent. On desktop the app also checks the GitHub releases page for a new version (you can turn this off under About); none of your data is sent with it. SSH passwords and private keys you save go into the system keychain, never into the app database. Other local storage in this version is not encrypted by the app; it relies on the operating system\'s built-in encryption.',
     terms: 'Terms of use',
     viewTerms: 'View terms',
     saved: 'Settings saved',

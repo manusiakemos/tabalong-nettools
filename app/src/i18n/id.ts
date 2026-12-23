@@ -218,7 +218,7 @@ export default {
     locate: 'Cek lokasi',
     idleTitle: 'Lihat IP publik Anda atau cek lokasi IP lain',
     idleHint:
-      'IP publik Anda atau IP yang Anda isi dikirim ke api.country.is saat tombol ditekan. IP lokal tidak pernah dikirim.',
+      'Saat tombol ditekan, yang dikirim ke api.country.is adalah IP publik Anda, IP yang Anda isi, atau IP publik dari domain yang Anda isi. IP lokal tidak pernah dikirim.',
     country: 'Negara',
     region: 'Provinsi atau wilayah',
     city: 'Kota',
@@ -501,7 +501,7 @@ export default {
     aboutBody: 'Alat diagnostik jaringan untuk publik. Gratis, tanpa akun.',
     privacy: 'Privasi',
     privacyBody:
-      'Semua hasil tugas, daftar server, dan pengaturan disimpan hanya di perangkat ini. Aplikasi tidak memakai telemetri atau analitik. Selain ke tujuan yang Anda isi di alat jaringan, alamat IP publik dikirim ke api.country.is untuk dua hal: menampilkan bendera negara pada hasil (bisa dimatikan di bagian Jaringan), dan menampilkan IP publik Anda atau lokasi IP yang Anda isi saat Anda menjalankan IP Saya & Lokasi IP. IP lokal tidak pernah dikirim. Di desktop, aplikasi juga memeriksa versi baru ke halaman rilis GitHub (bisa dimatikan di bagian Tentang); tidak ada data Anda yang ikut dikirim. Kata sandi dan kunci privat SSH yang Anda simpan masuk ke keychain sistem, tidak pernah ke database aplikasi. Penyimpanan lokal lainnya di versi ini tidak dienkripsi oleh aplikasi; perlindungannya mengikuti enkripsi bawaan sistem operasi.',
+      'Semua hasil tugas, daftar server, dan pengaturan disimpan hanya di perangkat ini. Aplikasi tidak memakai telemetri atau analitik. Selain ke tujuan yang Anda isi di alat jaringan, alamat IP publik dikirim ke api.country.is untuk dua hal: menampilkan bendera negara pada hasil (bisa dimatikan di bagian Jaringan), dan menampilkan IP publik Anda atau lokasi IP atau domain yang Anda isi saat Anda menjalankan IP Saya & Lokasi IP. IP lokal tidak pernah dikirim. Di desktop, aplikasi juga memeriksa versi baru ke halaman rilis GitHub (bisa dimatikan di bagian Tentang); tidak ada data Anda yang ikut dikirim. Kata sandi dan kunci privat SSH yang Anda simpan masuk ke keychain sistem, tidak pernah ke database aplikasi. Penyimpanan lokal lainnya di versi ini tidak dienkripsi oleh aplikasi; perlindungannya mengikuti enkripsi bawaan sistem operasi.',
     terms: 'Ketentuan penggunaan',
     viewTerms: 'Lihat ketentuan',
     saved: 'Pengaturan disimpan',

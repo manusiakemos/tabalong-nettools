@@ -205,6 +205,36 @@ fn trace_ip(body: &[u8]) -> Option<IpAddr> {
         .ok()
 }
 
+enum Failure {
+    /// No connection over this address family.
+    Connect(String),
+    /// Connected, but without a usable answer.
+    Answer(Error),
+}
+
+impl From<Error> for Failure {
+    fn from(e: Error) -> Self {
+        Failure::Answer(e)
+    }
+}
+
+impl From<Failure> for Error {
+    fn from(f: Failure) -> Self {
+        match f {
+            Failure::Connect(msg) => Error::Other(msg),
+            Failure::Answer(e) => e,
+        }
+    }
+}
+
+/// Reverse DNS name. Unit tests do not query the system resolver.
+async fn reverse_name(ip: IpAddr, ctx: &Ctx) -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    util::reverse_name(ip, REVERSE_TIMEOUT, &ctx.cancel).await
+}
+
 struct Service {
     url: HttpUrl,
     tls: Option<Tls>,
@@ -227,12 +257,14 @@ impl Service {
         Ok(Self { url, tls, addrs })
     }
 
-    async fn get(&self, addr: SocketAddr, path: &str, ctx: &Ctx) -> Result<(u16, Bytes)> {
+    async fn get(&self, addr: SocketAddr, path: &str, ctx: &Ctx) -> std::result::Result<(u16, Bytes), Failure> {
+        let host = &self.url.host;
+        let connect = http_client::connect::<Empty<Bytes>>(addr, self.tls.as_ref(), &ctx.cancel);
+        let mut sender = match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
+            Ok(r) => r.map_err(|e| Failure::Connect(format!("{host}: {e}")))?,
+            Err(_) => return Err(Failure::Connect(format!("{host}: connection timed out"))),
+        };
         let exchange = async {
-            let connect = http_client::connect::<Empty<Bytes>>(addr, self.tls.as_ref(), &ctx.cancel);
-            let mut sender = tokio::time::timeout(CONNECT_TIMEOUT, connect)
-                .await
-                .map_err(|_| "connection timed out".to_string())??;
             let req = Request::get(path)
                 .header(HOST, &self.url.authority)
                 .header(USER_AGENT, "TabalongNetTools")
@@ -249,13 +281,13 @@ impl Service {
             Ok::<_, String>((status, body))
         };
         match tokio::time::timeout(REQUEST_TIMEOUT, exchange).await {
-            Ok(r) => r.map_err(|e| Error::Other(format!("{}: {e}", self.url.host))),
-            Err(_) => Err(Error::Other(format!("{}: no answer in time", self.url.host))),
+            Ok(r) => r.map_err(|e| Failure::Answer(Error::Other(format!("{host}: {e}")))),
+            Err(_) => Err(Failure::Answer(Error::Other(format!("{host}: no answer in time")))),
         }
     }
 
     /// The address this device has when it connects to `addr`.
-    async fn own(&self, addr: SocketAddr, ctx: &Ctx) -> Result<IpinfoItem> {
+    async fn own(&self, addr: SocketAddr, ctx: &Ctx) -> std::result::Result<IpinfoItem, Failure> {
         let (status, body) = self.get(addr, &format!("/?{FIELDS}"), ctx).await?;
         let reply = read_reply(status, &body)?;
         let ip = match reply.as_ref().and_then(|r| r.ip.as_deref()) {
@@ -265,14 +297,14 @@ impl Service {
             None => trace_ip(&self.get(addr, "/cdn-cgi/trace", ctx).await?.1),
         };
         let ip = ip.ok_or_else(|| Error::Other("the location service did not report an address".into()))?;
-        let hostname = util::reverse_name(ip, REVERSE_TIMEOUT, &ctx.cancel).await;
+        let hostname = reverse_name(ip, ctx).await;
         Ok(build_item(ip, reply, hostname))
     }
 
     async fn locate(&self, ip: IpAddr, ctx: &Ctx) -> Result<IpinfoItem> {
         let path = format!("/{ip}?{FIELDS}");
         let request = async {
-            let mut last = Err(Error::Resolve(self.url.host.clone()));
+            let mut last = Err(Failure::Connect(format!("cannot resolve host: {}", self.url.host)));
             for addr in &self.addrs {
                 last = self.get(*addr, &path, ctx).await;
                 if last.is_ok() {
@@ -281,20 +313,24 @@ impl Service {
             }
             last
         };
-        let (answer, hostname) =
-            futures::future::join(request, util::reverse_name(ip, REVERSE_TIMEOUT, &ctx.cancel)).await;
+        let (answer, hostname) = futures::future::join(request, reverse_name(ip, ctx)).await;
         let (status, body) = answer?;
         Ok(build_item(ip, read_reply(status, &body)?, hostname))
     }
 }
 
-/// Asks once over IPv4 and once over IPv6. A family that fails is usually just
-/// missing on this network, so that is an error only when both fail.
+/// Asks once over IPv4 and once over IPv6. A family without a connection is
+/// usually just missing on this network, so that is an error only when no
+/// family answers. Other failures are logged.
 async fn own_addresses(service: &Service, ctx: &Ctx) -> Result<()> {
-    let mut lookups: FuturesUnordered<_> = service.addrs.iter().map(|addr| service.own(*addr, ctx)).collect();
+    let mut lookups: FuturesUnordered<_> = service
+        .addrs
+        .iter()
+        .map(|addr| async move { (addr, service.own(*addr, ctx).await) })
+        .collect();
     let mut seen: Vec<String> = Vec::new();
-    let mut error = None;
-    while let Some(result) = lookups.next().await {
+    let mut failed = Vec::new();
+    while let Some((addr, result)) = lookups.next().await {
         match result {
             // NAT64 can lead both requests to the same address.
             Ok(item) if seen.contains(&item.ip) => {}
@@ -302,15 +338,23 @@ async fn own_addresses(service: &Service, ctx: &Ctx) -> Result<()> {
                 ctx.item(&item);
                 seen.push(item.ip);
             }
-            Err(e) => {
-                error.get_or_insert(e);
-            }
+            Err(f) => failed.push((if addr.is_ipv4() { 4 } else { 6 }, f)),
         }
     }
-    match error {
-        Some(e) if seen.is_empty() => Err(e),
-        _ => Ok(()),
+    if seen.is_empty() {
+        // An answer from the service says more than a missing route.
+        failed.sort_by_key(|(_, f)| matches!(f, Failure::Connect(_)));
+        return match failed.into_iter().next() {
+            Some((_, f)) => Err(f.into()),
+            None => Err(Error::Resolve(service.url.host.clone())),
+        };
     }
+    for (version, f) in failed {
+        if let Failure::Answer(e) = f {
+            ctx.log(format!("IPv{version}: {e}"));
+        }
+    }
+    Ok(())
 }
 
 async fn locate_all(service: &Service, ips: Vec<IpAddr>, ctx: &Ctx) -> Result<()> {
@@ -382,9 +426,12 @@ async fn run_with(base: &str, p: IpinfoParams, ctx: &Ctx) -> Result<IpinfoSummar
             local: Vec::new(),
         })
     };
+    // Cancelling also closes the connection, which makes a pending request fail.
+    // That error must not replace `Cancelled`.
     tokio::select! {
-        r = work => r,
+        biased;
         _ = ctx.cancel.cancelled() => Err(Error::Cancelled),
+        r = work => if ctx.is_cancelled() { Err(Error::Cancelled) } else { r },
     }
 }
 

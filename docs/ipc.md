@@ -79,7 +79,7 @@ Desktop: keduanya membuka pengaturan privasi Lokasi (Windows `ms-settings:privac
 
 Data dari `api.country.is` (GeoLite2, layanan yang sama dengan bendera negara), dipanggil dari Rust (`crates/netkit/src/ipinfo.rs`) dengan `?fields=city,subdivision,location,asn`. Permintaan hanya dikirim saat tugas dijalankan pengguna, dan tidak bergantung pada pengaturan `ipFlags`.
 
-- **IP perangkat (`query` kosong):** satu permintaan lewat IPv4 dan satu lewat IPv6, karena server melaporkan alamat asal koneksi. Keluarga yang gagal dianggap tidak ada di jaringan itu; tugas baru gagal bila keduanya gagal. Bila layanan tidak punya data untuk alamat itu (404), alamatnya dibaca dari `/cdn-cgi/trace` di host yang sama.
+- **IP perangkat (`query` kosong):** satu permintaan lewat IPv4 dan satu lewat IPv6, karena server melaporkan alamat asal koneksi. Keluarga yang tidak bisa tersambung dianggap tidak ada di jaringan itu; galat lain (mis. 429) dicatat sebagai `log`. Tugas baru gagal bila keduanya gagal. Bila layanan tidak punya data untuk alamat itu (404), alamatnya dibaca dari `/cdn-cgi/trace` di host yang sama.
 - **IP lain atau nama host:** nama di-resolve di perangkat, lalu paling banyak 8 alamat publik diperiksa. Hanya alamat publik yang dikirim (`is_public`, aturan yang sama dengan `isPublicIp` di `geo.ts`).
 - `found: false` = layanan tidak punya data (mis. `1.1.1.1`). Tanpa wilayah dan kota, koordinat dan zona waktu dibuang karena hanya menunjuk titik tengah negara.
 - `hostname` dari reverse DNS sistem (batas 2 detik); nama dengan karakter selain huruf, angka, `.`, `-`, `_` dibuang.
