@@ -364,6 +364,27 @@ export interface WifiAnalysis {
   channels: WifiChannelRating[]
 }
 
+export type WifiQuality = 'excellent' | 'good' | 'fair' | 'poor'
+
+/** The link this device uses now. */
+export interface WifiConnection {
+  /** WifiNetwork.id; null = the scan did not list this network */
+  id: string | null
+  ssid: string | null
+  bssid: string | null
+  band: WifiBand | null
+  channel: number | null
+  widthMhz: number | null
+  /** null = the OS did not report a signal */
+  rssiDbm: number | null
+  /** quality by signal alone */
+  signal: WifiQuality | null
+  /** `signal`, one step lower when there are interferers */
+  quality: WifiQuality | null
+  /** overlapping networks less than 10 dB below this signal, or above it; null = unknown */
+  interferers: number | null
+}
+
 /** One scan round. Recent Tasks stores only the last one. */
 export interface WifiItem {
   /** 1-based */
@@ -374,6 +395,8 @@ export interface WifiItem {
   stale: boolean
   /** the OS hid SSIDs and BSSIDs */
   namesHidden: boolean
+  /** null = not on Wi-Fi; missing before 0.6.1 */
+  connection?: WifiConnection | null
   networks: WifiNetwork[]
   analysis: WifiAnalysis
 }

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { LoaderCircle, Wifi, X } from 'lucide-vue-next'
 import ResultPanel from './ResultPanel.vue'
 import WifiChannelGraph from './WifiChannelGraph.vue'
 import WifiChannelRatings from './WifiChannelRatings.vue'
+import WifiConnection from './WifiConnection.vue'
 import WifiNetworkList from './WifiNetworkList.vue'
 import WifiYourNetwork from './WifiYourNetwork.vue'
 import EmptyState from '../EmptyState.vue'
@@ -12,7 +13,7 @@ import { Button } from '@/components/ui/button'
 import { SegmentedButtons } from '@/components/ui/segmented'
 import { wifiOpenSettings, type WifiBand, type WifiItem } from '@/lib/ipc'
 import { errorMessage, fmtDateTime } from '@/lib/format'
-import { WIFI_BANDS, bandLabel, overlappingWith } from '@/lib/wifi'
+import { WIFI_BANDS, bandLabel, connectedNetwork, connectionOf, overlappingWith } from '@/lib/wifi'
 import { useUiStore } from '@/stores/ui'
 
 /** Shows the latest scan round; earlier rounds are not kept. */
@@ -22,10 +23,9 @@ const ui = useUiStore()
 
 const latest = computed(() => props.items[props.items.length - 1] ?? null)
 const networks = computed(() => latest.value?.networks ?? [])
-const connected = computed(() => {
-  const id = latest.value?.analysis?.connectedId
-  return networks.value.find((n) => (id ? n.id === id : n.connected)) ?? null
-})
+const connected = computed(() => connectedNetwork(latest.value))
+const connection = computed(() => (latest.value ? connectionOf(latest.value) : null))
+const overlaps = computed(() => latest.value?.analysis?.overlaps ?? [])
 
 const bands = computed(() => WIFI_BANDS.filter((b) => networks.value.some((n) => n.band === b)))
 const bandChoice = ref<WifiBand | null>(null)
@@ -66,6 +66,18 @@ const name = (ssid: string | null) => ssid || t('wifi.hidden')
 const graphPanel = ref<HTMLElement | null>(null)
 const revealGraph = () => graphPanel.value?.scrollIntoView({ block: 'start' })
 
+const ratingsPanel = ref<HTMLElement | null>(null)
+const listPanel = ref<HTMLElement | null>(null)
+/** The interference panel changes height with the band; keep what was tapped below it in place. */
+async function keepInPlace(el: HTMLElement | null, change: () => void) {
+  const top = el?.getBoundingClientRect().top ?? 0
+  change()
+  await nextTick()
+  if (el) el.closest('main')?.scrollBy({ top: el.getBoundingClientRect().top - top, behavior: 'instant' })
+}
+const setBandFromRatings = (b: WifiBand) => keepInPlace(ratingsPanel.value, () => (band.value = b))
+const selectFromList = (id: string | null) => keepInPlace(listPanel.value, () => select(id))
+
 async function openLocationSettings() {
   try {
     await wifiOpenSettings('location')
@@ -87,6 +99,8 @@ async function openLocationSettings() {
       <p class="text-on-surface-variant">{{ t('wifi.namesHiddenBody') }}</p>
       <Button size="sm" variant="outline" @click="openLocationSettings">{{ t('wifi.openSettings') }}</Button>
     </div>
+    <!-- Above the stale note: the signal of the link is live even when the scan is not. -->
+    <WifiConnection v-if="connection" :connection="connection" :has-overlaps="overlaps.length > 0" />
     <p v-if="latest.stale" role="note" class="flex items-start gap-3 rounded-md bg-surface-container px-5 py-3 text-sm text-on-surface-variant">
       <span class="mt-1.5 size-2 shrink-0 rounded-full bg-accent-yellow" aria-hidden="true" />
       {{ t('wifi.stale') }}
@@ -148,23 +162,35 @@ async function openLocationSettings() {
 
       <div class="grid grid-cols-1 items-start gap-4 expanded:grid-cols-2">
         <WifiYourNetwork
+          v-model:band="band"
           :connected="connected"
-          :overlaps="latest.analysis?.overlaps ?? []"
+          :linked="connection !== null"
+          :overlaps="overlaps"
           :networks="networks"
           :selected-id="selectedId"
           @select="select"
         />
-        <WifiChannelRatings :channels="latest.analysis?.channels ?? []" :connected="connected" :band="band" />
+        <div ref="ratingsPanel">
+          <WifiChannelRatings
+            :band="band"
+            :channels="latest.analysis?.channels ?? []"
+            :connected="connected"
+            :band-options="bandOptions"
+            @update:band="setBandFromRatings"
+          />
+        </div>
       </div>
 
-      <WifiNetworkList
-        :networks="networks"
-        :connected-id="connected?.id ?? null"
-        :selected-id="selectedId"
-        @select="select"
-        @hover="hoverId = $event"
-        @reveal="revealGraph"
-      />
+      <div ref="listPanel">
+        <WifiNetworkList
+          :networks="networks"
+          :connected-id="connected?.id ?? null"
+          :selected-id="selectedId"
+          @select="selectFromList"
+          @hover="hoverId = $event"
+          @reveal="revealGraph"
+        />
+      </div>
     </template>
   </template>
 </template>

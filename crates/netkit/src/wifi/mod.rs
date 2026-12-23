@@ -6,6 +6,7 @@
 //! math, information elements, overlap and channel ratings) is plain Rust.
 
 mod analysis;
+mod connection;
 mod ie;
 mod model;
 
@@ -25,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{Ctx, Error, Result, util};
 
 pub use analysis::{Analysis, ChannelRating, MEDIUM_DBM, Overlap, OverlapKind, STRONG_DBM, Severity, analyze};
+pub use connection::{Connection, Quality};
 pub use model::{Band, Network, channel_mhz, normalize};
 
 /// Error codes at the start of an error message (`"<code>: <detail>"`).
@@ -77,6 +79,9 @@ pub struct CurrentLink {
     /// used when `primary_mhz` is missing.
     pub channel: Option<u32>,
     pub rssi_dbm: Option<i32>,
+    /// `rssi_dbm` is derived from a quality percentage (Windows); the signal
+    /// measured in the scan is more precise.
+    pub rssi_estimated: bool,
 }
 
 /// Result of one OS scan.
@@ -154,6 +159,8 @@ pub struct Round {
     pub at: u64,
     pub stale: bool,
     pub names_hidden: bool,
+    /// The link in use; `None` when the device is not on Wi-Fi.
+    pub connection: Option<Connection>,
     pub networks: Vec<Network>,
     pub analysis: Analysis,
 }
@@ -272,6 +279,10 @@ fn build_round(round: u32, raw: &RawScan, previous: &[Network]) -> (Round, Vec<N
         }
     }
     let analysis = analyze(&mut networks);
+    let connection = raw
+        .current
+        .as_ref()
+        .map(|link| connection::describe(link, &networks, &analysis));
     let round = Round {
         round,
         at: SystemTime::now()
@@ -280,6 +291,7 @@ fn build_round(round: u32, raw: &RawScan, previous: &[Network]) -> (Round, Vec<N
             .unwrap_or(0),
         stale: raw.stale,
         names_hidden: raw.names_hidden,
+        connection,
         networks: networks.clone(),
         analysis,
     };
@@ -335,7 +347,7 @@ mod tests {
             "networks": [{ "ssid": "Kantor", "bssid": "AA:BB:CC:DD:EE:FF", "rssiDbm": -48,
                            "primaryMhz": 5180, "widthMhz": 80, "centerMhz": 5210,
                            "security": "WPA2", "generation": 6 }],
-            "current": { "bssid": "aa:bb:cc:dd:ee:ff" },
+            "current": { "bssid": "aa:bb:cc:dd:ee:ff", "ssid": "Kantor", "primaryMhz": 5180, "rssiDbm": -52 },
             "stale": true
         }))
         .unwrap();
@@ -344,5 +356,14 @@ mod tests {
         assert_eq!((n.channel, n.width_mhz, n.low_mhz, n.high_mhz), (36, 80, 5170, 5250));
         assert!(n.connected);
         assert!(round.stale);
+        let sent = serde_json::to_value(&round).unwrap();
+        assert_eq!(
+            sent["connection"],
+            serde_json::json!({
+                "id": "aa:bb:cc:dd:ee:ff", "ssid": "Kantor", "bssid": "aa:bb:cc:dd:ee:ff",
+                "band": "5", "channel": 36, "widthMhz": 80, "rssiDbm": -52,
+                "signal": "excellent", "quality": "excellent", "interferers": 0
+            })
+        );
     }
 }

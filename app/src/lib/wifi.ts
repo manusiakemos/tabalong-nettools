@@ -1,5 +1,5 @@
 /** Pure helpers for the Wi-Fi Analyzer: channel maths, overlap geometry and channel advice. */
-import type { WifiBand, WifiChannelRating, WifiNetwork } from './ipc'
+import type { WifiBand, WifiChannelRating, WifiConnection, WifiItem, WifiNetwork } from './ipc'
 
 export const WIFI_BANDS: WifiBand[] = ['2.4', '5', '6']
 
@@ -49,8 +49,49 @@ export function seriesColor(n: Pick<WifiNetwork, 'id' | 'ssid'>): string {
   return `var(--wifi-c${((h >>> 0) % 10) + 1})`
 }
 
+/** Signal bars; the limits are those of `Quality::of_signal` in netkit. */
 export function signalLevel(dbm: number): 1 | 2 | 3 | 4 {
-  return dbm >= -55 ? 4 : dbm >= -67 ? 3 : dbm >= -78 ? 2 : 1
+  return dbm >= -55 ? 4 : dbm >= -67 ? 3 : dbm >= -75 ? 2 : 1
+}
+
+type Translate = (key: string, named?: Record<string, unknown>) => string
+
+/** The connected network as the scan listed it. */
+export function connectedNetwork(item: WifiItem | null | undefined): WifiNetwork | null {
+  const id = item?.analysis?.connectedId
+  return item?.networks?.find((n) => (id ? n.id === id : n.connected)) ?? null
+}
+
+/** The link in use. Rounds saved before 0.6.1 only have the scanned network, so no quality. */
+export function connectionOf(item: WifiItem): WifiConnection | null {
+  if (item.connection !== undefined) return item.connection
+  const n = connectedNetwork(item)
+  if (!n) return null
+  const { id, ssid, bssid, band, channel, widthMhz, rssiDbm } = n
+  return { id, ssid, bssid, band, channel, widthMhz, rssiDbm, signal: null, quality: null, interferers: null }
+}
+
+/** Channel, width and band, as far as they are known. */
+export function connectionPlace(c: Pick<WifiConnection, 'band' | 'channel' | 'widthMhz'>, t: Translate): string[] {
+  const parts: string[] = []
+  if (c.channel !== null) parts.push(t('wifi.channelN', { n: c.channel }))
+  if (c.widthMhz !== null) parts.push(`${c.widthMhz} MHz`)
+  if (c.band !== null) parts.push(bandLabel(c.band))
+  return parts
+}
+
+/** How good the link is and why, shared by the screen and the exported report. */
+export function connectionVerdict(
+  c: WifiConnection,
+  hasOverlaps: boolean,
+  t: Translate,
+): { title: string; detail: string } | null {
+  if (!c.quality || !c.signal) return null
+  const around = c.interferers === null ? 'unknown' : c.interferers > 0 ? 'crowded' : hasOverlaps ? 'weaker' : 'none'
+  return {
+    title: t(`wifi.quality.${c.quality}`),
+    detail: `${t(`wifi.signalIs.${c.signal}`)} ${t(`wifi.around.${around}`, { n: c.interferers ?? 0 })}`,
+  }
 }
 
 /** "36-48" for an 80 MHz candidate block, "6" for a 20 MHz one. */
@@ -95,7 +136,7 @@ export function channelAdvice(channels: WifiChannelRating[], connected: WifiNetw
 }
 
 /** The advice as sentences, shared by the screen and the exported report. */
-export function adviceLines(a: ChannelAdvice, t: (key: string, named?: Record<string, unknown>) => string): string[] {
+export function adviceLines(a: ChannelAdvice, t: Translate): string[] {
   const join = (list: WifiChannelRating[]) =>
     list.map((r) => t('wifi.adviceItem', { channel: r.channel, band: bandLabel(r.band) })).join(t('wifi.and'))
   const lines: string[] = []
