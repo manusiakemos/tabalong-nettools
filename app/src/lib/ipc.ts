@@ -16,12 +16,14 @@ export type TaskKind =
   | 'wifi'
   | 'httpbench'
   | 'speedtest'
+  | 'ipinfo'
 export const TASK_KINDS: TaskKind[] = [
   'ping',
   'traceroute',
   'dns',
   'portscan',
   'whois',
+  'ipinfo',
   'telnet',
   'ssh',
   'lanscan',
@@ -76,6 +78,11 @@ export interface PortscanParams {
 }
 
 export interface WhoisParams {
+  query: string
+}
+
+export interface IpinfoParams {
+  /** address or host name; empty = the public addresses of this device */
   query: string
 }
 
@@ -213,6 +220,7 @@ export interface ParamsMap {
   wifi: WifiParams
   httpbench: HttpbenchParams
   speedtest: SpeedtestParams
+  ipinfo: IpinfoParams
 }
 
 // ---------- Items ----------
@@ -256,6 +264,26 @@ export interface PortscanItem {
 export interface WhoisItem {
   server: string
   text: string
+}
+
+export interface IpinfoItem {
+  ip: string
+  version: 4 | 6
+  /** false when the service has no data for this address */
+  found: boolean
+  /** ISO 3166-1 alpha-2 */
+  country?: string | null
+  /** ISO 3166-2 code without the country part */
+  region?: string | null
+  city?: string | null
+  /** position and time zone are only set when the region or city is known */
+  latitude?: number | null
+  longitude?: number | null
+  accuracyKm?: number | null
+  timeZone?: string | null
+  asn?: number | null
+  org?: string | null
+  hostname?: string | null
 }
 
 export interface LanscanItem {
@@ -336,6 +364,27 @@ export interface WifiAnalysis {
   channels: WifiChannelRating[]
 }
 
+export type WifiQuality = 'excellent' | 'good' | 'fair' | 'poor'
+
+/** The link this device uses now. */
+export interface WifiConnection {
+  /** WifiNetwork.id; null = the scan did not list this network */
+  id: string | null
+  ssid: string | null
+  bssid: string | null
+  band: WifiBand | null
+  channel: number | null
+  widthMhz: number | null
+  /** null = the OS did not report a signal */
+  rssiDbm: number | null
+  /** quality by signal alone */
+  signal: WifiQuality | null
+  /** `signal`, one step lower when there are interferers */
+  quality: WifiQuality | null
+  /** overlapping networks less than 10 dB below this signal, or above it; null = unknown */
+  interferers: number | null
+}
+
 /** One scan round. Recent Tasks stores only the last one. */
 export interface WifiItem {
   /** 1-based */
@@ -346,6 +395,8 @@ export interface WifiItem {
   stale: boolean
   /** the OS hid SSIDs and BSSIDs */
   namesHidden: boolean
+  /** null = not on Wi-Fi; missing before 0.7.0 */
+  connection?: WifiConnection | null
   networks: WifiNetwork[]
   analysis: WifiAnalysis
 }
@@ -393,6 +444,7 @@ export interface ItemMap {
   wifi: WifiItem
   httpbench: HttpbenchItem
   speedtest: SpeedtestItem
+  ipinfo: IpinfoItem
 }
 
 // ---------- Summaries ----------
@@ -439,6 +491,15 @@ export interface WhoisSummary {
   expires?: string | null
   nameServers: string[]
   servers: string[]
+}
+
+export interface IpinfoSummary {
+  /** true for the addresses of this device */
+  own: boolean
+  /** the host name that was resolved, if the query was one */
+  host?: string | null
+  /** LAN addresses of this device (own lookup only) */
+  local: { name: string; ip: string }[]
 }
 
 export interface TelnetSummary {
@@ -549,6 +610,7 @@ export interface SummaryMap {
   wifi: WifiSummary
   httpbench: HttpbenchSummary
   speedtest: SpeedtestSummary
+  ipinfo: IpinfoSummary
 }
 
 // ---------- Events ----------

@@ -210,6 +210,7 @@ fn read_results() -> Result<RawScan> {
                     channel,
                     // Windows maps -100..-50 dBm linearly onto 0..100 % quality.
                     rssi_dbm: Some(quality / 2 - 100),
+                    rssi_estimated: true,
                     ..Default::default()
                 });
             }

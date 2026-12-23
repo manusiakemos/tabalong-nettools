@@ -4,7 +4,7 @@ Dec 4, 2026 · @hafiz nugraha · diperbarui Dec 8, 2026
 
 ## Ringkasan
 
-Tabalong NetTools adalah aplikasi alat diagnostik jaringan lintas platform (iOS, Android, Windows, macOS) untuk publik, dikembangkan oleh Diskominfo Kabupaten Tabalong. Fungsinya setara iNetTools Pro untuk alat jaringan: Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, My Server List, dan Recent Tasks. Aplikasi ini murni alat publik: tanpa akun, tanpa login, tanpa backend, dan tanpa pemantauan server.
+Tabalong NetTools adalah aplikasi alat diagnostik jaringan lintas platform (iOS, Android, Windows, macOS) untuk publik, dikembangkan oleh Diskominfo Kabupaten Tabalong. Fungsinya setara iNetTools Pro untuk alat jaringan: Ping, Trace Route, DNS Lookup, Port Scan, Whois, IP Saya & Lokasi IP, Telnet, LAN Scan, My Server List, dan Recent Tasks. Aplikasi ini murni alat publik: tanpa akun, tanpa login, tanpa backend, dan tanpa pemantauan server.
 
 Keputusan stack: Tauri 2 untuk shell dan build lintas platform, Rust untuk seluruh logika jaringan, dan Vue 3 + Vite (tanpa meta-framework) + shadcn-vue untuk UI. Satu basis kode menghasilkan empat target, dan crate Rust `netkit` bisa dipakai ulang di luar Tauri bila stack UI berubah.
 
@@ -21,7 +21,7 @@ Keputusan stack: Tauri 2 untuk shell dan build lintas platform, Rust untuk selur
 
 ## Latar belakang dan tujuan
 
-Alat diagnostik jaringan seperti iNetTools Pro adalah aplikasi pihak ketiga dan di luar kendali Diskominfo. Tabalong NetTools menyatukan alat-alat itu dalam satu aplikasi yang dikelola sendiri, tanpa mengirim riwayat pengecekan ke layanan luar; satu-satunya pengiriman keluar adalah alamat IP publik untuk bendera negara, yang bisa dimatikan. Ini sejalan dengan prinsip kedaulatan data (UU PDP dan SPBE).
+Alat diagnostik jaringan seperti iNetTools Pro adalah aplikasi pihak ketiga dan di luar kendali Diskominfo. Tabalong NetTools menyatukan alat-alat itu dalam satu aplikasi yang dikelola sendiri, tanpa mengirim riwayat pengecekan ke layanan luar; satu-satunya pengiriman keluar adalah alamat IP publik untuk bendera negara (bisa dimatikan) dan untuk IP Saya & Lokasi IP (hanya saat dijalankan pengguna). Ini sejalan dengan prinsip kedaulatan data (UU PDP dan SPBE).
 
 ### Tujuan v1
 
@@ -55,11 +55,11 @@ Alat diagnostik jaringan seperti iNetTools Pro adalah aplikasi pihak ketiga dan 
 
 ## Lingkup
 
-Versi 1 mencakup sepuluh modul alat jaringan dan penyimpanan lokal.
+Versi 1 mencakup modul-modul alat jaringan di bawah dan penyimpanan lokal.
 
 | Kategori | Isi |
 |---|---|
-| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, SSH dan SFTP, LAN Scan, HTTP Benchmark (khusus desktop), Speed Test ke server milik pengguna (HTTP/LibreSpeed atau iperf3), Wi-Fi Analyzer (macOS, Windows, Android), My Server List, Recent Tasks; bendera negara IP; pembaruan otomatis desktop; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
+| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, IP Saya & Lokasi IP, Telnet, SSH dan SFTP, LAN Scan, HTTP Benchmark (khusus desktop), Speed Test ke server milik pengguna (HTTP/LibreSpeed atau iperf3), Wi-Fi Analyzer (macOS, Windows, Android), My Server List, Recent Tasks; bendera negara IP; pembaruan otomatis desktop; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
 | Ditunda (v1.x) | SNMP, enkripsi database lokal (SQLCipher), port forwarding SSH |
 | Di luar lingkup | Server Monitor dan notifikasi status server; login SSO, preset server Pemkab, dan sinkron daftar server; backend; server Speed Test bawaan; pemindaian jaringan milik pihak lain tanpa izin; serangan atau pengujian penetrasi otomatis; packet capture; VPN |
 
@@ -76,13 +76,14 @@ Setiap modul berjalan sebagai tugas (task) yang bisa dibatalkan, hasilnya tampil
 | DNS Lookup | Record A, AAAA, CNAME, MX, NS, TXT, SOA, PTR; pilih resolver (sistem, 1.1.1.1, 8.8.8.8, atau resolver kustom) | Menampilkan TTL dan waktu respons; resolver kustom bisa disimpan |
 | Port Scan | Pindai TCP connect pada satu port, rentang, atau preset (web, mail, database, remote access); deteksi layanan umum dan banner grabbing; konkurensi dan timeout bisa diatur | Status terbuka, tertutup, atau tersaring per port; progres dan estimasi sisa waktu tampil; bisa dibatalkan; hasil bisa diekspor |
 | Whois | Data domain dan IP; otomatis memilih server whois yang sesuai; mengikuti rujukan registrar | Teks mentah dan ringkasan (registrar, tanggal kedaluwarsa, name server) |
+| IP Saya & Lokasi IP | Menampilkan IP publik perangkat (IPv4 dan IPv6) dan IP lokalnya, atau perkiraan lokasi sebuah IP atau domain: negara, provinsi, kota, penyedia jaringan (ASN), nama host, zona waktu, koordinat dengan radius | Permintaan hanya dikirim saat tombol ditekan; IP privat ditolak di perangkat; kota yang tidak diketahui ditulis apa adanya dan titik tengah negara tidak ditampilkan sebagai koordinat |
 | Bendera negara IP | Bendera negara di samping alamat IP publik (Ping, Trace Route, DNS, Port Scan, Whois) lewat API geolokasi online api.country.is; bisa dimatikan di Pengaturan | IP privat, loopback, link-local, CGNAT, dan multicast tidak pernah dikirim; kegagalan API tidak mengganggu alat |
 | Telnet | Koneksi TCP interaktif ke host dan port (bawaan 23) dengan terminal bergaya xterm; negosiasi opsi Telnet dasar; juga berfungsi sebagai uji koneksi port mentah | Input dan output waktu nyata; salin dan tempel; peringatan bahwa Telnet tidak terenkripsi muncul sebelum terhubung; sesi bisa disimpan ke log |
 | SSH dan SFTP | Shell interaktif lewat SSH (password atau private key ed25519/ECDSA/RSA dengan passphrase) dengan terminal xterm, plus penjelajah berkas SFTP di koneksi yang sama: telusuri, unggah, unduh, ganti nama, hapus, buat folder | Host key diverifikasi (SHA-256) dan disimpan sebagai host dikenal; host key yang berubah memunculkan peringatan keras; kredensial bisa disimpan di keychain OS dan tidak pernah masuk database atau riwayat; transfer menampilkan progres dan bisa dibatalkan |
 | HTTP Benchmark (khusus desktop) | Uji beban HTTP/HTTPS seperti wrk: sejumlah koneksi keep-alive mengirim permintaan terus-menerus selama durasi tertentu; metode, header, dan body bisa diatur; opsi abaikan sertifikat TLS | Batas keras di Rust: maksimal 64 koneksi dan 30 detik per uji; konfirmasi kepemilikan server setiap kali mulai; tampil permintaan/detik per detik, latensi rata-rata, simpangan baku, maks, p50/p75/p90/p99, jumlah per kode status, dan galat per jenis; tidak tampil dan tidak dikompilasi di iOS dan Android |
 | Speed Test | Ping, jitter, kecepatan download dan upload ke server yang dikelola pengguna: LibreSpeed atau server web biasa (URL download, upload, ping) dan server iperf3 (TCP); profil server disimpan lokal, tanpa server bawaan | Jalan di desktop, iOS, dan Android; batas keras di Rust 16 stream dan 30 detik per arah; batas data per arah opsional untuk data seluler; kecepatan tampil tiap 250 ms; pemanasan TCP tidak dihitung (HTTP); fase yang gagal tidak menghentikan fase lain; hanya satu uji berjalan sekaligus |
 | LAN Scan | Temukan perangkat aktif di subnet saat ini lewat ping sweep dan mDNS; tampilkan IP, nama host, dan MAC bila platform mengizinkan | Minta izin jaringan lokal di iOS; subnet terdeteksi otomatis |
-| Wi-Fi Analyzer (macOS, Windows, Android) | Pindai access point di sekitar dan tunjukkan mana yang tumpang tindih: grafik saluran per band (2.4, 5, 6 GHz) dengan lebar kanal sebenarnya, daftar jaringan yang menimpa jaringan yang sedang tersambung (saluran sama atau tumpang tindih sebagian, dengan tingkat berdasarkan kuat sinyal), rating saluran dan saran saluran paling sepi; scan sekali atau pantau terus | Lebar dan pusat kanal dibaca dari information element (HT/VHT/HE/EHT); izin Lokasi diminta oleh sistem operasi untuk daftar Wi-Fi dan hanya dipakai di perangkat; tidak ada di iOS (tanpa API publik) |
+| Wi-Fi Analyzer (macOS, Windows, Android) | Pindai access point di sekitar dan tunjukkan mana yang tumpang tindih: grafik saluran per band (2.4, 5, 6 GHz) dengan lebar kanal sebenarnya, daftar jaringan yang menimpa jaringan yang sedang tersambung (saluran sama atau tumpang tindih sebagian, dengan tingkat berdasarkan kuat sinyal), rating saluran dan saran saluran paling sepi; koneksi Wi-Fi perangkat ini dengan sinyal dalam dBm dan kesimpulan kualitasnya (sangat bagus, bagus, cukup, kurang bagus); scan sekali atau pantau terus | Lebar dan pusat kanal dibaca dari information element (HT/VHT/HE/EHT); izin Lokasi diminta oleh sistem operasi untuk daftar Wi-Fi dan hanya dipakai di perangkat; tidak ada di iOS (tanpa API publik) |
 | My Server List | Simpan server (nama, host, port, grup, catatan, tag); impor dan ekspor CSV atau JSON; jalankan semua alat dari satu entri | Data tersimpan lokal; urutan dan grup bisa diubah |
 | Recent Tasks | Riwayat semua tugas dengan hasil lengkap; jalankan ulang, bagikan, hapus | Disimpan lokal; batas retensi bisa diatur |
 
@@ -94,10 +95,10 @@ Ekspor hasil ke teks, CSV, atau PDF untuk laporan.
 
 | Area | Kebutuhan |
 |---|---|
-| Privasi dan kedaulatan data | Tanpa telemetri atau analitik pihak ketiga; semua hasil tugas dan daftar server disimpan lokal di perangkat; satu-satunya data yang keluar adalah alamat IP publik yang dikirim ke api.country.is untuk bendera negara, dan fitur ini bisa dimatikan |
+| Privasi dan kedaulatan data | Tanpa telemetri atau analitik pihak ketiga; semua hasil tugas dan daftar server disimpan lokal di perangkat; satu-satunya data yang keluar adalah alamat IP publik yang dikirim ke api.country.is untuk bendera negara (bisa dimatikan) dan untuk IP Saya & Lokasi IP (hanya saat dijalankan pengguna) |
 | Keamanan data | Database SQLite biasa (tanpa enkripsi tingkat aplikasi) di direktori data aplikasi yang dilindungi OS (iOS Data Protection, Android file-based encryption, profil pengguna di desktop); aplikasi tidak menyimpan kredensial; SQLCipher bisa ditambahkan di v1.x |
 | Penggunaan yang sah | Peringatan penggunaan pada peluncuran pertama; batas konkurensi Port Scan dan LAN Scan secara bawaan; Telnet menampilkan peringatan bahwa lalu lintas tidak terenkripsi |
-| Kepatuhan | Selaras dengan UU PDP dan ketentuan SPBE; kebijakan privasi singkat di aplikasi dan di halaman toko yang menyatakan data disimpan lokal tanpa enkripsi tingkat aplikasi, serta IP publik dikirim ke api.country.is bila bendera negara aktif |
+| Kepatuhan | Selaras dengan UU PDP dan ketentuan SPBE; kebijakan privasi singkat di aplikasi dan di halaman toko yang menyatakan data disimpan lokal tanpa enkripsi tingkat aplikasi, serta IP publik dikirim ke api.country.is bila bendera negara aktif atau IP Saya & Lokasi IP dijalankan |
 | Performa | Antarmuka tetap responsif saat tugas berjalan (tugas di runtime async terpisah); pembatalan tugas kurang dari 1 detik; Port Scan tidak menghabiskan baterai atau menahan layar menyala tanpa izin |
 | Offline | Aplikasi terbuka dan menampilkan riwayat tanpa koneksi; alat yang butuh jaringan menampilkan pesan jelas |
 | Aksesibilitas dan UI | Tema terang dan gelap; ukuran teks mengikuti sistem; bahasa Indonesia dan Inggris; target sentuh minimal 44 px di mobile |
@@ -158,7 +159,7 @@ Beranda berupa daftar menu seperti iNetTools Pro, dengan tambahan Telnet. Di des
 
 | Layar | Isi |
 |---|---|
-| Beranda | Daftar alat: Ping, Trace Route, DNS Lookup, Port Scan, Whois, Telnet, LAN Scan, Wi-Fi Analyzer (bila didukung platform), My Server List, Recent Tasks |
+| Beranda | Daftar alat: Ping, Trace Route, DNS Lookup, Port Scan, Whois, IP Saya & Lokasi IP, Telnet, LAN Scan, Wi-Fi Analyzer (bila didukung platform), My Server List, Recent Tasks |
 | Layar alat | Isian target, opsi lanjutan yang bisa dilipat, tombol mulai dan berhenti, hasil bertahap, tombol salin, bagikan, dan simpan ke My Server List |
 | Port Scan | Target, preset port atau rentang, kecepatan; tabel hasil dengan status per port dan banner |
 | Telnet | Terminal penuh, isian host dan port, tombol sambung dan putus, tombol kontrol (Ctrl, Esc, Tab) di mobile |
@@ -210,6 +211,7 @@ Uji tertutup Google Play (minimal 12 penguji, 14 hari) dimulai di akhir M2 agar 
 | Database lokal tanpa enkripsi tingkat aplikasi | Daftar server bisa terbaca bila perangkat dibobol | Andalkan perlindungan data OS; aplikasi tidak menyimpan kredensial; kebijakan privasi menyatakannya dengan jujur; SQLCipher di v1.x |
 | Akun toko personal: nama penjual yang tampil adalah nama pribadi, bukan Pemkab | Pengguna bisa salah mengira status aplikasi; tanggung jawab penerbit ada di nama pribadi | Deskripsi toko menyatakan status aplikasi dengan jelas; kebijakan privasi disiapkan; akun bisa dipindah ke organisasi nanti bila diperlukan |
 | Bendera negara IP memakai API pihak ketiga (api.country.is) | IP publik target diketahui pihak luar; layanan bisa lambat, membatasi laju, atau berhenti | Hanya IP publik, bisa dimatikan di Pengaturan, cache di memori, kegagalan diabaikan tanpa mengganggu alat; dinyatakan di kebijakan privasi |
+| Lokasi IP hanya perkiraan dan kadang tanpa kota | Pengguna bisa salah menyimpulkan lokasi | Keterangan akurasi selalu tampil di hasil; radius koordinat ditampilkan; tidak ada kota tebakan |
 | Telnet tidak terenkripsi | Kredensial bisa terbaca di jaringan | Peringatan sebelum terhubung; SSH tersedia sebagai pengganti yang terenkripsi |
 | Kredensial SSH tersimpan | Password atau private key bisa dicuri bila tersimpan sembarangan | Disimpan hanya di keychain OS (Keychain, Credential Manager, Keystore), tidak pernah di SQLite atau riwayat tugas; host key diverifikasi dan perubahan host key diperingatkan |
 | Akun Google Play personal yang dibuat setelah 13 November 2023 wajib uji tertutup dengan minimal 12 penguji selama 14 hari berturut-turut sebelum bisa mengajukan produksi | Rilis Android publik tertunda minimal 14 hari bila uji terlambat dimulai | Daftar akun sekarang; mulai uji tertutup di akhir M2 dengan 15 sampai 20 penguji; uji berjalan bersamaan dengan M3 |
@@ -229,6 +231,7 @@ Keputusan berasal dari Hafiz; asumsi dibuat agar rencana lengkap dan bisa diubah
 | Stack UI | Vue 3 + Vite tanpa Nuxt | Keputusan |
 | Penyimpanan lokal | SQLite biasa di v1; SQLCipher ditunda ke v1.x | Keputusan |
 | Bendera negara IP | Lewat API online api.country.is (bukan database offline), dengan sakelar untuk mematikannya | Keputusan |
+| IP Saya & Lokasi IP | Satu alat dengan sumber api.country.is saja, walau kota kadang kosong, agar tidak ada pihak ketiga baru | Keputusan |
 | HTTP Benchmark | Masuk sebagai alat khusus desktop dengan batas 64 koneksi dan 30 detik; tidak ada di mobile | Keputusan |
 | Wi-Fi Analyzer | Masuk untuk macOS, Windows, dan Android sekaligus; scan sekali atau pantau terus; tidak ada di iOS | Keputusan |
 | Distribusi pembaruan desktop | GitHub Releases di repo ini, bukan RustFS | Keputusan |

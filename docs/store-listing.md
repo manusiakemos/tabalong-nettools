@@ -47,12 +47,13 @@ ALAT
 • DNS Lookup: record A, AAAA, CNAME, MX, NS, TXT, SOA, dan PTR, dengan resolver sistem, 1.1.1.1, 8.8.8.8, atau resolver Anda sendiri.
 • Port Scan: periksa port TCP yang terbuka, dengan preset web, mail, database, dan akses jarak jauh, serta banner layanan.
 • Whois: data pendaftaran domain dan IP, mengikuti rujukan registrar.
+• IP Saya & Lokasi IP: lihat IP publik Anda dan perkiraan lokasi serta penyedia jaringan sebuah IP atau domain.
 • Telnet: terminal TCP interaktif untuk perangkat jaringan dan uji port.
 • SSH: terminal aman dan transfer berkas SFTP, dengan kredensial tersimpan di keychain sistem.
 • LAN Scan: temukan perangkat aktif di jaringan Wi-Fi atau kantor Anda.
 
 DATA ANDA
-Hasil pemeriksaan, daftar server, dan pengaturan disimpan hanya di perangkat. Tidak ada akun, telemetri, maupun analitik. Bendera negara di samping IP publik diambil dari api.country.is dan bisa dimatikan; IP lokal tidak pernah dikirim.
+Hasil pemeriksaan, daftar server, dan pengaturan disimpan hanya di perangkat. Tidak ada akun, telemetri, maupun analitik. Bendera negara di samping IP publik diambil dari api.country.is dan bisa dimatikan. IP Saya & Lokasi IP memakai layanan yang sama, hanya saat Anda menjalankannya. IP lokal tidak pernah dikirim.
 
 LAINNYA
 • Simpan server favorit dan jalankan alat apa pun darinya.
@@ -77,12 +78,13 @@ TOOLS
 • DNS Lookup: A, AAAA, CNAME, MX, NS, TXT, SOA and PTR records, using the system resolver, 1.1.1.1, 8.8.8.8 or your own.
 • Port Scan: find open TCP ports, with web, mail, database and remote-access presets and service banners.
 • Whois: registration data for domains and IP addresses, following registrar referrals.
+• My IP & IP Location: see your public IP, and the approximate location and network provider of an IP or domain.
 • Telnet: an interactive TCP terminal for network devices and port checks.
 • SSH: a secure terminal and SFTP file transfer, with credentials kept in the system keychain.
 • LAN Scan: find active devices on your Wi-Fi or office network.
 
 YOUR DATA
-Results, saved servers and settings stay on your device. There is no account, telemetry or analytics. Country flags next to public IP addresses come from api.country.is and can be turned off; local addresses are never sent.
+Results, saved servers and settings stay on your device. There is no account, telemetry or analytics. Country flags next to public IP addresses come from api.country.is and can be turned off. My IP & IP Location uses the same service, only when you run it. Local addresses are never sent.
 
 MORE
 • Save servers and run any tool from them.
@@ -114,10 +116,17 @@ Open source (MIT): github.com/manusiakemos/tabalong-nettools
 ## Formulir privasi
 
 **Perlu diputuskan:** jawaban di bawah adalah rekomendasi berdasarkan perilaku aplikasi saat ini.
-Satu-satunya data yang keluar dari perangkat selain koneksi alat itu sendiri adalah alamat IP
-*publik target* (bukan IP atau identitas pengguna) yang dikirim ke api.country.is untuk bendera
-negara. Kami menganggapnya bukan data pengguna; bila ragu, nyatakan sebagai berbagi data "Info
-aplikasi dan performa" atau matikan fitur itu secara bawaan di versi mobile.
+Selain koneksi alat itu sendiri, ada dua pengiriman ke api.country.is. Pertama, alamat IP *publik
+target* untuk bendera negara; kami menganggapnya bukan data pengguna, dan fitur itu bisa dimatikan.
+Kedua, IP Saya & Lokasi IP (di bawah).
+
+**IP Saya & Lokasi IP (sejak versi setelah 0.6.0):** saat pengguna menekan **Lihat IP saya**, layanan
+itu membaca IP publik *pengguna* dan mengembalikan perkiraan lokasinya. Google menggolongkan lokasi
+yang disimpulkan dari IP sebagai "Approximate location", jadi formulir Data safety perlu diisi ulang
+sebelum versi ini dirilis di Play (jawaban di bawah sudah disesuaikan). Apple hanya meminta
+pernyataan bila data disimpan lebih lama daripada waktu melayani permintaan; country.is menyatakan
+tidak mencatat permintaan (https://country.is). Kebijakan privasi di situs juga harus menyebut fitur
+ini; berkasnya ada di repo situs, bukan di sini.
 
 **Asisten AI (BYOK, sejak 0.2.0):** mati secara bawaan. Bila pengguna menyalakannya dan memasukkan
 kunci API miliknya sendiri, pertanyaan dan konteks yang ia lampirkan dikirim langsung ke penyedia
@@ -129,13 +138,16 @@ not used for tracking". Rekomendasi: nyatakan, karena lebih aman bagi peninjauan
 
 ### Google Play: Data safety
 
-- Apakah aplikasi mengumpulkan atau membagikan data pengguna yang diwajibkan? **Tidak**.
-- Apakah data dienkripsi saat transit? Tidak relevan karena tidak ada data pengguna yang dikirim.
+- Apakah aplikasi mengumpulkan atau membagikan data pengguna yang diwajibkan? **Ya**, satu jenis:
+  *Location > Approximate location* (dari alamat IP, untuk IP Saya & Lokasi IP).
+  - Dikumpulkan: ya, diproses sementara (*ephemeral*), opsional, tujuan *App functionality*.
+  - Dibagikan: tidak; pengirimannya atas tindakan pengguna sendiri.
+- Apakah data dienkripsi saat transit? **Ya** (HTTPS).
 - Penghapusan data: semua data lokal terhapus saat aplikasi dihapus; riwayat bisa dihapus di aplikasi.
 
 ### App Store: App Privacy
 
-- **Data Not Collected**.
+- **Data Not Collected** (country.is tidak menyimpan IP setelah permintaan dijawab).
 - Pelacakan (App Tracking Transparency): tidak ada.
 
 ## Izin yang perlu dijelaskan
@@ -144,7 +156,7 @@ not used for tracking". Rekomendasi: nyatakan, karena lebih aman bagi peninjauan
 |---|---|---|
 | `ACCESS_LOCAL_NETWORK` (Perangkat di sekitar) | Android 17+ | Dipakai LAN Scan, Ping, Port Scan, dan Telnet ke alamat di jaringan lokal pengguna. Tidak dipakai untuk lokasi. |
 | `CHANGE_WIFI_MULTICAST_STATE` | Android | Menerima jawaban mDNS saat LAN Scan untuk menampilkan nama perangkat. |
-| `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `CHANGE_WIFI_STATE` | Android | Wi-Fi Analyzer (sejak 0.6.0): Android hanya memberikan hasil scan Wi-Fi bila aplikasi punya izin lokasi presisi dan Lokasi aktif. Izin diminta saat pengguna menekan Scan di Wi-Fi Analyzer, bukan saat aplikasi dibuka. Lokasi perangkat tidak dibaca, disimpan, atau dikirim; hasil scan (nama jaringan, BSSID, saluran, sinyal) hanya ditampilkan di perangkat dan disimpan di Recent Tasks lokal. Play Console: isi deklarasi izin lokasi (foreground saja, bukan background) dan Data safety: lokasi **tidak dikumpulkan** karena data tidak keluar dari perangkat. |
+| `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `CHANGE_WIFI_STATE` | Android | Wi-Fi Analyzer (sejak 0.6.0): Android hanya memberikan hasil scan Wi-Fi bila aplikasi punya izin lokasi presisi dan Lokasi aktif. Izin diminta saat pengguna menekan Scan di Wi-Fi Analyzer, bukan saat aplikasi dibuka. Lokasi perangkat tidak dibaca, disimpan, atau dikirim; hasil scan (nama jaringan, BSSID, saluran, sinyal) hanya ditampilkan di perangkat dan disimpan di Recent Tasks lokal. Play Console: isi deklarasi izin lokasi (foreground saja, bukan background) dan Data safety: lokasi **tidak dikumpulkan** karena data tidak keluar dari perangkat (lokasi perkiraan dari IP dinyatakan terpisah, lihat Data safety). |
 | Local Network (`NSLocalNetworkUsageDescription`, `NSBonjourServices`) | iOS | Sama: LAN Scan dan alat lain ke perangkat di jaringan lokal. |
 
 ## Catatan untuk reviewer (App Review Information / Play)
@@ -196,6 +208,7 @@ No login or setup is needed; every tool works right after install.
 - DNS Lookup: enter example.com, tap Start.
 - Trace Route: enter 1.1.1.1, tap Start.
 - Whois: enter example.com, tap Start.
+- My IP & IP Location: leave the field empty and tap Show my IP, or enter 8.8.8.8 and tap Find location.
 - LAN Scan: connect to Wi-Fi, open LAN Scan, tap Start (the subnet is detected automatically). When the scan finishes, the "Free" tab lists addresses that did not answer. The recording shows a scan of our office network over VPN; on any Wi-Fi network you will see your own devices.
 - Port Scan: enter a host you own (for example your router's address) and choose the "web" preset.
 - Telnet: enter host test.rebex.net, port 22, tap Connect. The server's SSH greeting appears in the terminal.
@@ -207,7 +220,7 @@ iOS asks for Local Network permission the first time a tool contacts an address 
 The app has no backend, account system, analytics, advertising, or payments. Network traffic goes only to the hosts the user enters, plus:
 - DNS resolvers chosen by the user (system resolver by default; 1.1.1.1 or 8.8.8.8 optional).
 - Public whois servers (starting at whois.iana.org) for Whois lookups.
-- api.country.is, only to show a country flag next to public IP addresses. Local addresses are never sent, and the feature can be turned off in Settings.
+- api.country.is, to show a country flag next to public IP addresses (can be turned off in Settings), and for My IP & IP Location, which shows the user's own public IP or the approximate location of an IP they enter, only when they tap the button. Local addresses are never sent, and the device location is not used.
 - Optional AI assistant (off by default, bring your own key): when the user turns it on in Settings and adds their own API key, questions, the context they choose to attach (terminal output, selected text, or a tool result), and, inside an SSH session the user opened, the output of commands the assistant runs on that server (read-only commands automatically, anything else only after the user taps Run) are sent directly to the provider the user configured (for example OpenAI, Anthropic, Google Gemini, xAI Grok, or a local Ollama server). There is no NetTools server in between. Before the first request to each provider the app shows who will receive the data and asks for permission; nothing is sent if the user declines. Keys are stored in the system keychain.
 
 5. Regional differences

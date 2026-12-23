@@ -5,18 +5,24 @@ import ResultPanel from './ResultPanel.vue'
 import WifiSignal from './WifiSignal.vue'
 import { Badge, type BadgeVariants } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import type { WifiNetwork, WifiOverlap } from '@/lib/ipc'
-import { bandLabel, seriesColor } from '@/lib/wifi'
+import type { WifiBand, WifiNetwork, WifiOverlap } from '@/lib/ipc'
+import { bandLabel, connectionPlace, seriesColor } from '@/lib/wifi'
 
-/** The connected network and everything that sits on its spectrum, worst first. */
+/** Everything that sits on the spectrum of the connected network, worst first. */
 const props = defineProps<{
   connected: WifiNetwork | null
+  /** the device is on Wi-Fi, even when the scan did not list its network */
+  linked: boolean
   overlaps: WifiOverlap[]
   networks: WifiNetwork[]
   selectedId: string | null
 }>()
+/** Band shown on the page; interference only exists on the connected one. */
+const band = defineModel<WifiBand>('band', { required: true })
 const emit = defineEmits<{ select: [id: string] }>()
 const { t } = useI18n()
+
+const onBand = computed(() => props.connected?.band === band.value)
 
 const SHOWN = 6
 const showAll = ref(false)
@@ -62,18 +68,30 @@ const verdict = computed(() => {
 </script>
 
 <template>
-  <ResultPanel :title="t('wifi.yourTitle')" :count="connected ? rows.length : undefined">
-    <p v-if="!connected" class="px-4 py-4 text-sm text-on-surface-variant">{{ t('wifi.notConnected') }}</p>
+  <ResultPanel :title="t('wifi.yourTitle')" :count="onBand ? rows.length : undefined">
+    <p v-if="!connected" class="px-4 py-4 text-sm text-on-surface-variant">{{ t(linked ? 'wifi.notInScan' : 'wifi.notConnected') }}</p>
+    <div v-else-if="!onBand" class="flex flex-col items-start gap-1 px-4 py-3.5 text-sm">
+      <p class="font-medium">{{ t('wifi.otherBandTitle', { band: bandLabel(connected.band) }) }}</p>
+      <p class="break-words text-on-surface-variant">
+        {{
+          t('wifi.otherBandBody', {
+            name: connected.ssid || t('wifi.hidden'),
+            channel: connected.channel,
+            shown: bandLabel(band),
+          })
+        }}
+      </p>
+      <Button class="mt-2" variant="outline" size="sm" @click="band = connected.band">
+        {{ t('wifi.showBand', { band: bandLabel(connected.band) }) }}
+      </Button>
+    </div>
     <template v-else>
-      <div class="flex flex-col gap-1 border-b border-outline-variant px-4 py-3.5">
-        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <p class="min-w-0 text-md font-medium break-all">{{ connected.ssid || t('wifi.hidden') }}</p>
-          <WifiSignal :dbm="connected.rssiDbm" />
-        </div>
-        <p class="font-mono text-xs text-on-surface-variant tabular">
-          {{ t('wifi.channelN', { n: connected.channel }) }} · {{ connected.widthMhz }} MHz · {{ bandLabel(connected.band) }}
+      <div class="flex flex-col gap-2 border-b border-outline-variant px-4 py-3.5">
+        <p class="text-xs break-words text-on-surface-variant">
+          {{ connected.ssid || t('wifi.hidden') }} ·
+          <span class="font-mono tabular">{{ connectionPlace(connected, t).join(' · ') }}</span>
         </p>
-        <div class="mt-2 flex items-start gap-2.5">
+        <div class="flex items-start gap-2.5">
           <span class="mt-1.5 size-2 shrink-0 rounded-full" :class="verdict.dot" aria-hidden="true" />
           <div>
             <p class="text-sm font-medium">{{ verdict.title }}</p>

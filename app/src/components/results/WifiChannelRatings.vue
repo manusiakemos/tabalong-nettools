@@ -1,33 +1,23 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ResultPanel from './ResultPanel.vue'
 import { Badge } from '@/components/ui/badge'
-import { SegmentedButtons } from '@/components/ui/segmented'
+import { SegmentedButtons, type SegmentOption } from '@/components/ui/segmented'
 import type { WifiBand, WifiChannelRating, WifiNetwork } from '@/lib/ipc'
-import { WIFI_BANDS, adviceLines, bandLabel, blockLabel, channelAdvice } from '@/lib/wifi'
+import { adviceLines, bandLabel, blockLabel, channelAdvice } from '@/lib/wifi'
 
 /** How crowded each candidate channel is, and which one the router should use. */
 const props = defineProps<{
   channels: WifiChannelRating[]
   connected: WifiNetwork | null
-  /** band shown in the graph; this panel follows it */
-  band: WifiBand
+  bandOptions: SegmentOption<WifiBand>[]
 }>()
+/** Shared with the graph and the interference panel. */
+const band = defineModel<WifiBand>('band', { required: true })
 const { t } = useI18n()
 
-const bands = computed(() => WIFI_BANDS.filter((b) => props.channels.some((c) => c.band === b)))
-const choice = ref<WifiBand>(props.band)
-watch(
-  () => props.band,
-  (b) => (choice.value = b),
-)
-const shownBand = computed({
-  get: () => (bands.value.includes(choice.value) ? choice.value : bands.value[0]),
-  set: (b) => (choice.value = b),
-})
-const options = computed(() => bands.value.map((b) => ({ value: b, label: bandLabel(b) })))
-const rows = computed(() => props.channels.filter((c) => c.band === shownBand.value))
+const rows = computed(() => props.channels.filter((c) => c.band === band.value))
 const advice = computed(() => adviceLines(channelAdvice(props.channels, props.connected), t))
 
 /** -95 dBm and below is as good as empty, -30 dBm fills the bar. */
@@ -39,7 +29,7 @@ const barColor = (r: WifiChannelRating) =>
 <template>
   <ResultPanel v-if="channels.length" :title="t('wifi.ratingsTitle')">
     <template #toolbar>
-      <SegmentedButtons v-if="bands.length > 1" v-model="shownBand" :options="options" :label="t('wifi.band')" />
+      <SegmentedButtons v-if="bandOptions.length > 1" v-model="band" :options="bandOptions" :label="t('wifi.band')" />
     </template>
 
     <div v-if="advice.length" class="flex flex-col gap-1 border-b border-outline-variant px-4 py-3.5">
@@ -47,7 +37,10 @@ const barColor = (r: WifiChannelRating) =>
       <p v-for="line in advice.slice(1)" :key="line" class="text-sm text-on-surface-variant">{{ line }}</p>
     </div>
 
-    <ul>
+    <p v-if="!rows.length" class="border-b border-outline-variant px-4 py-3.5 text-sm text-on-surface-variant">
+      {{ t('wifi.ratingsNone', { band: bandLabel(band) }) }}
+    </p>
+    <ul v-else>
       <li
         v-for="r in rows"
         :key="`${r.band}-${r.channel}`"

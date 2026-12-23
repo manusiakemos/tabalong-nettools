@@ -151,7 +151,7 @@ impl Network {
 }
 
 /// Lowercase `aa:bb:cc:dd:ee:ff`; groups without a leading zero (`0:1a:...`) are padded.
-fn clean_bssid(s: Option<&str>) -> Option<String> {
+pub(super) fn clean_bssid(s: Option<&str>) -> Option<String> {
     let s = s?.trim().to_ascii_lowercase().replace('-', ":");
     let groups: Vec<&str> = s.split(':').collect();
     let ok = groups.len() == 6

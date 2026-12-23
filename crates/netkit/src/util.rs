@@ -33,14 +33,14 @@ pub fn clean_host(input: &str) -> String {
     s.trim_end_matches('.').to_string()
 }
 
-/// Resolves a host name to one address, preferring IPv4.
-pub async fn resolve_host(host: &str, cancel: &CancellationToken) -> Result<IpAddr> {
+/// Resolves a host name to all its addresses, without duplicates.
+pub async fn resolve_all(host: &str, cancel: &CancellationToken) -> Result<Vec<IpAddr>> {
     let host = clean_host(host);
     if host.is_empty() {
         return Err(Error::InvalidParams("host is empty".into()));
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return Ok(ip);
+        return Ok(vec![ip]);
     }
     let lookup = tokio::select! {
         r = tokio::time::timeout(Duration::from_secs(8), tokio::net::lookup_host((host.as_str(), 0))) => r
@@ -48,13 +48,26 @@ pub async fn resolve_host(host: &str, cancel: &CancellationToken) -> Result<IpAd
             .map_err(|e| Error::Resolve(format!("{host}: {e}")))?,
         _ = cancel.cancelled() => return Err(Error::Cancelled),
     };
-    let addrs: Vec<SocketAddr> = lookup.collect();
-    addrs
-        .iter()
-        .find(|a| a.is_ipv4())
-        .or_else(|| addrs.first())
-        .map(|a| a.ip())
-        .ok_or_else(|| Error::Resolve(host.clone()))
+    let mut ips: Vec<IpAddr> = Vec::new();
+    for addr in lookup {
+        if !ips.contains(&addr.ip()) {
+            ips.push(addr.ip());
+        }
+    }
+    if ips.is_empty() {
+        return Err(Error::Resolve(host));
+    }
+    Ok(ips)
+}
+
+/// Resolves a host name to one address, preferring IPv4.
+pub async fn resolve_host(host: &str, cancel: &CancellationToken) -> Result<IpAddr> {
+    let ips = resolve_all(host, cancel).await?;
+    ips.iter()
+        .find(|ip| ip.is_ipv4())
+        .or_else(|| ips.first())
+        .copied()
+        .ok_or_else(|| Error::Resolve(clean_host(host)))
 }
 
 /// Reverse DNS through the system resolver. Returns `None` when there is no
