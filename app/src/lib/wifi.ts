@@ -62,7 +62,7 @@ export function connectedNetwork(item: WifiItem | null | undefined): WifiNetwork
   return item?.networks?.find((n) => (id ? n.id === id : n.connected)) ?? null
 }
 
-/** The link in use. Rounds saved before 0.6.1 only have the scanned network, so no quality. */
+/** The link in use. Rounds saved before 0.7.0 only have the scanned network, so no quality. */
 export function connectionOf(item: WifiItem): WifiConnection | null {
   if (item.connection !== undefined) return item.connection
   const n = connectedNetwork(item)

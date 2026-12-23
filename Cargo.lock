@@ -2950,7 +2950,7 @@ dependencies = [
 
 [[package]]
 name = "netkit"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bytes",
  "dns-lookup",
@@ -5025,7 +5025,7 @@ dependencies = [
 
 [[package]]
 name = "tabalong-nettools"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "android-native-keyring-store",
  "apple-native-keyring-store",

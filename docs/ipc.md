@@ -55,7 +55,7 @@ Tujuannya melihat jaringan Wi-Fi mana yang saling tumpang tindih. Pemindaian ber
 | `round`, `at` | nomor putaran (mulai 1), waktu (ms epoch) |
 | `stale` | Android menolak scan baru (batas 4 scan per 2 menit); data dari scan sebelumnya |
 | `namesHidden` | sistem menyembunyikan nama dan BSSID (macOS tanpa izin Lokasi); analisis saluran tetap berlaku |
-| `connection` | koneksi Wi-Fi perangkat ini, `null` bila tidak tersambung (tidak ada di riwayat sebelum 0.6.1): `id?` (`null` = tidak ada di hasil scan), `ssid?, bssid?, band?, channel?, widthMhz?, rssiDbm?, signal?, quality?` (`excellent`/`good`/`fair`/`poor`), `interferers?` |
+| `connection` | koneksi Wi-Fi perangkat ini, `null` bila tidak tersambung (tidak ada di riwayat sebelum 0.7.0): `id?` (`null` = tidak ada di hasil scan), `ssid?, bssid?, band?, channel?, widthMhz?, rssiDbm?, signal?, quality?` (`excellent`/`good`/`fair`/`poor`), `interferers?` |
 | `networks` | `id, ssid?, bssid?, rssiDbm, band ("2.4"/"5"/"6"), channel (saluran utama), widthMhz, centerMhz, lowMhz, highMhz, security?, generation? (4-7), connected, missed, cochannel, overlapping` |
 | `analysis` | `connectedId?, overlaps: { id, kind: cochannel/overlap, overlapMhz, severity: high/medium/low, sameSsid }[], channels: { band, channel, widthMhz, lowMhz, highMhz, aps, loadDbm?, dfs, current, best, bestDfs }[]` |
 

@@ -395,7 +395,7 @@ export interface WifiItem {
   stale: boolean
   /** the OS hid SSIDs and BSSIDs */
   namesHidden: boolean
-  /** null = not on Wi-Fi; missing before 0.6.1 */
+  /** null = not on Wi-Fi; missing before 0.7.0 */
   connection?: WifiConnection | null
   networks: WifiNetwork[]
   analysis: WifiAnalysis
