@@ -33,6 +33,9 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run build
+      - name: UI unit tests
+        working-directory: app
+        run: bun test
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy

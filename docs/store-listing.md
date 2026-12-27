@@ -51,6 +51,7 @@ ALAT
 • Telnet: terminal TCP interaktif untuk perangkat jaringan dan uji port.
 • SSH: terminal aman dan transfer berkas SFTP, dengan kredensial tersimpan di keychain sistem.
 • LAN Scan: temukan perangkat aktif di jaringan Wi-Fi atau kantor Anda.
+• Kalkulator Subnet: hitung rentang IP, netmask, dan jumlah host, atau bagi sebuah subnet, tanpa koneksi.
 
 DATA ANDA
 Hasil pemeriksaan, daftar server, dan pengaturan disimpan hanya di perangkat. Tidak ada akun, telemetri, maupun analitik. Bendera negara di samping IP publik diambil dari api.country.is dan bisa dimatikan. IP Saya & Lokasi IP memakai layanan yang sama, hanya saat Anda menjalankannya. IP lokal tidak pernah dikirim.
@@ -82,6 +83,7 @@ TOOLS
 • Telnet: an interactive TCP terminal for network devices and port checks.
 • SSH: a secure terminal and SFTP file transfer, with credentials kept in the system keychain.
 • LAN Scan: find active devices on your Wi-Fi or office network.
+• Subnet Calculator: work out IP ranges, netmasks and host counts, or split a subnet, offline.
 
 YOUR DATA
 Results, saved servers and settings stay on your device. There is no account, telemetry or analytics. Country flags next to public IP addresses come from api.country.is and can be turned off. My IP & IP Location uses the same service, only when you run it. Local addresses are never sent.

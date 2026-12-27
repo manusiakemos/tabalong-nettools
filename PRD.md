@@ -59,7 +59,7 @@ Versi 1 mencakup modul-modul alat jaringan di bawah dan penyimpanan lokal.
 
 | Kategori | Isi |
 |---|---|
-| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, IP Saya & Lokasi IP, Telnet, SSH dan SFTP, LAN Scan, HTTP Benchmark (khusus desktop), Speed Test ke server milik pengguna (HTTP/LibreSpeed atau iperf3), Wi-Fi Analyzer (macOS, Windows, Android), My Server List, Recent Tasks; bendera negara IP; pembaruan otomatis desktop; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
+| Masuk v1 | Ping, Trace Route, DNS Lookup, Port Scan, Whois, IP Saya & Lokasi IP, Telnet, SSH dan SFTP, LAN Scan, Kalkulator Subnet, HTTP Benchmark (khusus desktop), Speed Test ke server milik pengguna (HTTP/LibreSpeed atau iperf3), Wi-Fi Analyzer (macOS, Windows, Android), My Server List, Recent Tasks; bendera negara IP; pembaruan otomatis desktop; ekspor hasil; tema terang dan gelap; bahasa Indonesia dan Inggris |
 | Ditunda (v1.x) | SNMP, enkripsi database lokal (SQLCipher), port forwarding SSH |
 | Di luar lingkup | Server Monitor dan notifikasi status server; login SSO, preset server Pemkab, dan sinkron daftar server; backend; server Speed Test bawaan; pemindaian jaringan milik pihak lain tanpa izin; serangan atau pengujian penetrasi otomatis; packet capture; VPN |
 
@@ -67,7 +67,7 @@ Ketentuan penggunaan: Port Scan dan LAN Scan hanya untuk jaringan dan server yan
 
 ## Kebutuhan fungsional
 
-Setiap modul berjalan sebagai tugas (task) yang bisa dibatalkan, hasilnya tampil bertahap (streaming), dan otomatis masuk ke Recent Tasks.
+Setiap modul berjalan sebagai tugas (task) yang bisa dibatalkan, hasilnya tampil bertahap (streaming), dan otomatis masuk ke Recent Tasks. Pengecualiannya Kalkulator Subnet: hasilnya langsung dihitung di layar saat pengguna mengetik, jadi tidak menjadi tugas dan tidak masuk riwayat.
 
 | Modul | Fungsi | Kriteria penerimaan |
 |---|---|---|
@@ -83,6 +83,7 @@ Setiap modul berjalan sebagai tugas (task) yang bisa dibatalkan, hasilnya tampil
 | HTTP Benchmark (khusus desktop) | Uji beban HTTP/HTTPS seperti wrk: sejumlah koneksi keep-alive mengirim permintaan terus-menerus selama durasi tertentu; metode, header, dan body bisa diatur; opsi abaikan sertifikat TLS | Batas keras di Rust: maksimal 64 koneksi dan 30 detik per uji; konfirmasi kepemilikan server setiap kali mulai; tampil permintaan/detik per detik, latensi rata-rata, simpangan baku, maks, p50/p75/p90/p99, jumlah per kode status, dan galat per jenis; tidak tampil dan tidak dikompilasi di iOS dan Android |
 | Speed Test | Ping, jitter, kecepatan download dan upload ke server yang dikelola pengguna: LibreSpeed atau server web biasa (URL download, upload, ping) dan server iperf3 (TCP); profil server disimpan lokal, tanpa server bawaan | Jalan di desktop, iOS, dan Android; batas keras di Rust 16 stream dan 30 detik per arah; batas data per arah opsional untuk data seluler; kecepatan tampil tiap 250 ms; pemanasan TCP tidak dihitung (HTTP); fase yang gagal tidak menghentikan fase lain; hanya satu uji berjalan sekaligus |
 | LAN Scan | Temukan perangkat aktif di subnet saat ini lewat ping sweep dan mDNS; tampilkan IP, nama host, dan MAC bila platform mengizinkan | Minta izin jaringan lokal di iOS; subnet terdeteksi otomatis |
+| Kalkulator Subnet | Hitung network, broadcast, netmask, wildcard, rentang host, jumlah host, dan jenis alamat dari IP dengan prefix atau netmask (IPv4), serta rentang alamat dan bentuk penuh (IPv6); bagi subnet menjadi subnet yang lebih kecil; buka hasilnya di LAN Scan | Berjalan tanpa koneksi di semua platform; /31 dan /32 dihitung tanpa broadcast; pembagian besar hanya menampilkan 256 subnet pertama; LAN Scan hanya ditawarkan untuk IPv4 /20 atau lebih kecil dan tidak dimulai otomatis |
 | Wi-Fi Analyzer (macOS, Windows, Android) | Pindai access point di sekitar dan tunjukkan mana yang tumpang tindih: grafik saluran per band (2.4, 5, 6 GHz) dengan lebar kanal sebenarnya, daftar jaringan yang menimpa jaringan yang sedang tersambung (saluran sama atau tumpang tindih sebagian, dengan tingkat berdasarkan kuat sinyal), rating saluran dan saran saluran paling sepi; koneksi Wi-Fi perangkat ini dengan sinyal dalam dBm dan kesimpulan kualitasnya (sangat bagus, bagus, cukup, kurang bagus); scan sekali atau pantau terus | Lebar dan pusat kanal dibaca dari information element (HT/VHT/HE/EHT); izin Lokasi diminta oleh sistem operasi untuk daftar Wi-Fi dan hanya dipakai di perangkat; tidak ada di iOS (tanpa API publik) |
 | My Server List | Simpan server (nama, host, port, grup, catatan, tag); impor dan ekspor CSV atau JSON; jalankan semua alat dari satu entri | Data tersimpan lokal; urutan dan grup bisa diubah |
 | Recent Tasks | Riwayat semua tugas dengan hasil lengkap; jalankan ulang, bagikan, hapus | Disimpan lokal; batas retensi bisa diatur |
@@ -159,7 +160,7 @@ Beranda berupa daftar menu seperti iNetTools Pro, dengan tambahan Telnet. Di des
 
 | Layar | Isi |
 |---|---|
-| Beranda | Daftar alat: Ping, Trace Route, DNS Lookup, Port Scan, Whois, IP Saya & Lokasi IP, Telnet, LAN Scan, Wi-Fi Analyzer (bila didukung platform), My Server List, Recent Tasks |
+| Beranda | Daftar alat: Ping, Trace Route, DNS Lookup, Port Scan, Whois, IP Saya & Lokasi IP, Telnet, LAN Scan, Kalkulator Subnet, Wi-Fi Analyzer (bila didukung platform), My Server List, Recent Tasks |
 | Layar alat | Isian target, opsi lanjutan yang bisa dilipat, tombol mulai dan berhenti, hasil bertahap, tombol salin, bagikan, dan simpan ke My Server List |
 | Port Scan | Target, preset port atau rentang, kecepatan; tabel hasil dengan status per port dan banner |
 | Telnet | Terminal penuh, isian host dan port, tombol sambung dan putus, tombol kontrol (Ctrl, Esc, Tab) di mobile |
@@ -232,6 +233,7 @@ Keputusan berasal dari Hafiz; asumsi dibuat agar rencana lengkap dan bisa diubah
 | Penyimpanan lokal | SQLite biasa di v1; SQLCipher ditunda ke v1.x | Keputusan |
 | Bendera negara IP | Lewat API online api.country.is (bukan database offline), dengan sakelar untuk mematikannya | Keputusan |
 | IP Saya & Lokasi IP | Satu alat dengan sumber api.country.is saja, walau kota kadang kosong, agar tidak ada pihak ketiga baru | Keputusan |
+| Kalkulator Subnet | Dihitung di UI (TypeScript), bukan tugas di `netkit`; VLSM, supernetting, dan konversi biner tidak masuk | Keputusan |
 | HTTP Benchmark | Masuk sebagai alat khusus desktop dengan batas 64 koneksi dan 30 detik; tidak ada di mobile | Keputusan |
 | Wi-Fi Analyzer | Masuk untuk macOS, Windows, dan Android sekaligus; scan sekali atau pantau terus; tidak ada di iOS | Keputusan |
 | Distribusi pembaruan desktop | GitHub Releases di repo ini, bukan RustFS | Keputusan |
