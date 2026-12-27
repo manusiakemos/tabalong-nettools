@@ -38,6 +38,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('./views/LanscanView.vue'),
     meta: { title: 'tools.lanscan.name', parent: '/' },
   },
+  { path: '/subnet', name: 'subnet', component: () => import('./views/SubnetView.vue'), meta: { title: 'tools.subnet.name', parent: '/' } },
   {
     path: '/wifi',
     name: 'wifi',

@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { Pencil, Trash2 } from 'lucide-vue-next'
 import { Sheet, SheetContent, DialogTitle, DialogDescription } from '@/components/ui/sheet'
 import ListItem from './ListItem.vue'
 import type { Server } from '@/lib/ipc'
-import { TOOLS } from '@/lib/tools'
+import { TOOLS, type ToolKind } from '@/lib/tools'
 import { useWindowClass } from '@/composables/useWindowClass'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -16,9 +15,10 @@ const { t } = useI18n()
 const router = useRouter()
 const { compact } = useWindowClass()
 
-// LAN Scan takes a subnet, Speed Test a server profile, and Wi-Fi Analyzer no
-// target at all, so a saved host cannot prefill them.
-const tools = computed(() => TOOLS.filter((x) => x.kind !== 'lanscan' && x.kind !== 'speedtest' && x.kind !== 'wifi'))
+// LAN Scan and the subnet calculator take a subnet, Speed Test a server profile,
+// and Wi-Fi Analyzer no target at all, so a saved host cannot prefill them.
+const NO_HOST: ToolKind[] = ['lanscan', 'subnet', 'speedtest', 'wifi']
+const tools = TOOLS.filter((x) => !NO_HOST.includes(x.kind))
 
 function go(route: string, usesPort?: boolean) {
   const s = props.server

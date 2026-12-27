@@ -70,6 +70,9 @@ export function isCidr(s: string): boolean {
 const ipv4ToInt = (ip: string) => ip.split('.').reduce((n, o) => n * 256 + Number(o), 0)
 const intToIpv4 = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.')
 
+/** Largest subnet LAN Scan accepts (`lanscan::run` in netkit). */
+export const LANSCAN_MIN_PREFIX = 20
+
 /**
  * Host addresses of an IPv4 subnet, same rule as `netinfo::hosts` in netkit:
  * network and broadcast are left out for /30 and wider. Empty for anything that
@@ -78,7 +81,7 @@ const intToIpv4 = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n
 export function ipv4Hosts(cidr: string): string[] {
   const [ip, p] = cidr.split('/')
   const prefix = Number(p)
-  if (!isCidr(cidr) || !isIpv4(ip) || prefix < 20) return []
+  if (!isCidr(cidr) || !isIpv4(ip) || prefix < LANSCAN_MIN_PREFIX) return []
   const size = 2 ** (32 - prefix)
   const base = Math.floor(ipv4ToInt(ip) / size) * size
   const first = prefix >= 31 ? base : base + 1
