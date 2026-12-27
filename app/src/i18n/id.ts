@@ -453,8 +453,8 @@ export default {
     tooLargeToScan: 'LAN Scan hanya bisa memindai subnet /{prefix} atau yang lebih kecil. Bagi subnet ini untuk memindai sebagian.',
     split: 'Bagi subnet menjadi',
     splitOption: '/{prefix} - {n} subnet',
-    hostsEach: '{n} host per subnet.',
-    addressesEach: '{n} alamat per subnet.',
+    hostsEach: 'Host per subnet: {n}.',
+    addressesEach: 'Alamat per subnet: {n}.',
     splitLimited: 'Hanya {shown} subnet pertama dari {total} yang ditampilkan.',
     copyList: 'Salin daftar',
   },
@@ -879,7 +879,7 @@ export default {
   },
   offline: {
     title: 'Perangkat sedang offline',
-    body: 'Riwayat dan daftar server tetap bisa dibuka, tetapi alat jaringan butuh koneksi.',
+    body: 'Riwayat, daftar server, dan Kalkulator Subnet tetap bisa dipakai, tetapi alat jaringan lain butuh koneksi.',
   },
   ai: {
     settingsTitle: 'Asisten AI',

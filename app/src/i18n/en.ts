@@ -455,8 +455,8 @@ const en: typeof id = {
     tooLargeToScan: 'LAN Scan can only scan a /{prefix} or smaller. Split this subnet to scan part of it.',
     split: 'Split into',
     splitOption: '/{prefix} - {n} subnets',
-    hostsEach: '{n} hosts per subnet.',
-    addressesEach: '{n} addresses per subnet.',
+    hostsEach: 'Hosts per subnet: {n}.',
+    addressesEach: 'Addresses per subnet: {n}.',
     splitLimited: 'Only the first {shown} of {total} subnets are shown.',
     copyList: 'Copy list',
   },
@@ -881,7 +881,7 @@ const en: typeof id = {
   },
   offline: {
     title: 'Device is offline',
-    body: 'History and saved servers still work, but network tools need a connection.',
+    body: 'History, saved servers and the Subnet Calculator still work, but other network tools need a connection.',
   },
   ai: {
     settingsTitle: 'AI assistant',

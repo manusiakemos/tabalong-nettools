@@ -47,6 +47,7 @@ export interface SubnetInfo {
   full: string | null
   total: bigint
   usable: bigint
+  /** of the address entered; a wide subnet can span several */
   scope: Scope
 }
 
@@ -130,11 +131,15 @@ const SCOPES = (
     ['::1/128', 'loopback'],
     ['::ffff:0:0/96', 'mapped'],
     ['64:ff9b::/96', 'nat64'],
+    ['64:ff9b:1::/48', 'nat64'],
     ['fc00::/7', 'private'],
     ['fe80::/10', 'linkLocal'],
     ['ff00::/8', 'multicast'],
     ['2001:db8::/32', 'documentation'],
     ['3fff::/20', 'documentation'],
+    ['2001:2::/48', 'benchmark'],
+    ['2001::/23', 'reserved'],
+    ['2002::/16', 'reserved'],
     ['2000::/3', 'public'],
     ['::/0', 'reserved'],
   ] as [string, Scope][]

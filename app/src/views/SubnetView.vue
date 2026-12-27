@@ -3,7 +3,6 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { Copy, Network } from 'lucide-vue-next'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { Input } from '@/components/ui/input'
@@ -50,6 +49,7 @@ const fields = computed(() => {
   const v4 = s.version === 4
   return [
     { label: t('subnet.address'), value: s.address },
+    { label: t('subnet.scope'), value: t(`subnet.scopes.${s.scope}`) },
     { label: t('subnet.network'), value: s.network },
     { label: t('subnet.full'), value: s.full },
     { label: t('subnet.netmask'), value: s.netmask },
@@ -105,7 +105,7 @@ async function copy(text: string) {
 function copyResult() {
   const s = info.value
   if (!s) return
-  const rows = [{ label: 'CIDR', value: s.cidr }, ...fields.value, { label: t('subnet.scope'), value: t(`subnet.scopes.${s.scope}`) }]
+  const rows = [{ label: 'CIDR', value: s.cidr }, ...fields.value]
   void copy(rows.map((r) => `${r.label}: ${r.value}`).join('\n'))
 }
 
@@ -132,8 +132,16 @@ const openLanScan = (cidr: string) => router.push({ name: 'lanscan', query: { ci
       <div v-if="deviceSubnets.length" class="flex flex-col gap-2">
         <p id="subnet-device" class="text-sm text-on-surface-variant">{{ t('subnet.device') }}</p>
         <div class="flex flex-wrap gap-x-2 gap-y-3" role="group" aria-labelledby="subnet-device">
-          <Chip v-for="d in deviceSubnets" :key="d.name + d.cidr" mono :selected="input.trim() === d.cidr" @toggle="input = d.cidr">
-            {{ d.name }} - {{ d.cidr }}
+          <Chip
+            v-for="d in deviceSubnets"
+            :key="d.name + d.cidr"
+            mono
+            class="max-w-full"
+            :selected="input.trim() === d.cidr"
+            @toggle="input = d.cidr"
+          >
+            <span class="min-w-0 truncate" :title="d.name">{{ d.name }}</span>
+            <span class="shrink-0">{{ d.cidr }}</span>
           </Chip>
         </div>
       </div>
@@ -142,7 +150,6 @@ const openLanScan = (cidr: string) => router.push({ name: 'lanscan', query: { ci
     <section v-if="info" class="rounded-lg bg-surface-container px-6 pt-5 pb-6">
       <header class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 class="min-w-0 font-mono text-lg break-all select-text">{{ info.cidr }}</h2>
-        <Badge>{{ t(`subnet.scopes.${info.scope}`) }}</Badge>
         <div class="flex flex-wrap items-center gap-2 medium:ml-auto">
           <Button variant="secondary" size="sm" @click="copyResult">
             <Copy />

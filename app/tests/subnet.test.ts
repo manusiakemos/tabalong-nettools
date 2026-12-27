@@ -122,6 +122,12 @@ describe('describeSubnet', () => {
       '2001:db8::/32': 'documentation',
       '2606:4700::1/64': 'public',
       '4000::/8': 'reserved',
+      '64:ff9b::1/128': 'nat64',
+      '64:ff9b:1::1/64': 'nat64',
+      '2001:2::1/64': 'benchmark',
+      '2001::1/64': 'reserved',
+      '2001:200::1/64': 'public',
+      '2002::1/64': 'reserved',
     }
     for (const [cidr, scope] of Object.entries(cases)) expect([cidr, info(cidr).scope]).toEqual([cidr, scope])
   })
