@@ -1,10 +1,13 @@
 import type { Component } from 'vue'
-import { Activity, CircleGauge, FileSearch, Gauge, Globe, History, KeyRound, MapPin, Network, Radar, Route, Server, Settings, Sparkles, SquareTerminal, Wifi } from 'lucide-vue-next'
+import { Activity, Calculator, CircleGauge, FileSearch, Gauge, Globe, History, KeyRound, MapPin, Network, Radar, Route, Server, Settings, Sparkles, SquareTerminal, Wifi } from 'lucide-vue-next'
 import type { TaskKind } from './ipc'
 import { currentPlatform, isDesktop, type Platform } from './platform'
 
+/** `subnet` computes its result on screen, so it is a tool but never a task. */
+export type ToolKind = TaskKind | 'subnet'
+
 export interface ToolMeta {
-  kind: TaskKind
+  kind: ToolKind
   /** route name, also i18n key under `tools.<kind>` */
   route: string
   path: string
@@ -27,6 +30,7 @@ const ALL_TOOLS: ToolMeta[] = [
   { kind: 'telnet', route: 'telnet', path: '/telnet', icon: SquareTerminal, usesPort: true },
   { kind: 'ssh', route: 'ssh', path: '/ssh', icon: KeyRound, usesPort: true },
   { kind: 'lanscan', route: 'lanscan', path: '/lanscan', icon: Network },
+  { kind: 'subnet', route: 'subnet', path: '/subnet', icon: Calculator },
   // iOS has no public scan API and Linux has no backend.
   { kind: 'wifi', route: 'wifi', path: '/wifi', icon: Wifi, platforms: ['macos', 'windows', 'android'] },
   { kind: 'httpbench', route: 'httpbench', path: '/httpbench', icon: Gauge, usesPort: true, desktopOnly: true },
@@ -40,7 +44,7 @@ export const TOOLS: ToolMeta[] = ALL_TOOLS.filter(
   (t) => (!t.desktopOnly || isDesktop()) && (!t.platforms || os === null || t.platforms.includes(os)),
 )
 
-export const toolAvailable = (kind: TaskKind) => TOOLS.some((t) => t.kind === kind)
+export const toolAvailable = (kind: ToolKind) => TOOLS.some((t) => t.kind === kind)
 
 /** Any known kind, also one hidden here (e.g. history imported from desktop). */
 export const toolByKind = (kind: TaskKind) => ALL_TOOLS.find((t) => t.kind === kind)!

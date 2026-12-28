@@ -38,6 +38,11 @@ export function fmtBytes(v: number | null | undefined): string {
   return `${i === 0 ? Math.round(n) : n.toFixed(n >= 100 ? 0 : 1)} ${units[i]}`
 }
 
+/** A whole number with thousands separators. */
+export function fmtCount(v: number | bigint): string {
+  return v.toLocaleString(locale())
+}
+
 /** Requests per second with sensible precision. */
 export function fmtRate(v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return '-'

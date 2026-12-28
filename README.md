@@ -1,6 +1,6 @@
 # Tabalong NetTools
 
-Alat diagnostik jaringan untuk iOS, Android, Windows, dan macOS: Ping, Trace Route, DNS Lookup, Port Scan, Whois, IP Saya & Lokasi IP (IP publik perangkat dan perkiraan lokasi sebuah IP atau domain), Telnet, SSH/SFTP (dengan mode layar penuh), LAN Scan, HTTP Benchmark, Speed Test (ke server LibreSpeed, web, atau iperf3 milik sendiri), Wi-Fi Analyzer (melihat jaringan Wi-Fi yang saluran atau lebar kanalnya tumpang tindih, plus saran saluran; macOS, Windows, Android), My Server List, Recent Tasks, dan asisten AI opsional dengan kunci API milik pengguna sendiri (BYOK: OpenAI, Anthropic, Gemini, Grok, atau server kompatibel OpenAI seperti Ollama, 9Router, dan OmniRoute) yang bisa menjalankan perintah langsung di terminal SSH (terlihat, perintah hanya-baca otomatis, lainnya dengan persetujuan), serta menjadi asisten DevOps di layar Asisten AI: mengelola Daftar Server lewat prompt dan menjalankan satu perintah di banyak server sekaligus per grup, tag, atau nama (mis. cek dan pasang update apt di semua server grup Proxmox) memakai kredensial SSH tersimpan. Lihat [PRD.md](PRD.md) untuk lingkup produk dan [docs/ipc.md](docs/ipc.md) untuk kontrak UI dan backend. Rilis: [desktop](docs/release.md), [Android dan iOS](docs/release-mobile.md), [bahan halaman toko](docs/store-listing.md).
+Alat diagnostik jaringan untuk iOS, Android, Windows, dan macOS: Ping, Trace Route, DNS Lookup, Port Scan, Whois, IP Saya & Lokasi IP (IP publik perangkat dan perkiraan lokasi sebuah IP atau domain), Telnet, SSH/SFTP (dengan mode layar penuh), LAN Scan, Kalkulator Subnet (rentang IP, netmask, dan pembagian subnet, tanpa koneksi), HTTP Benchmark, Speed Test (ke server LibreSpeed, web, atau iperf3 milik sendiri), Wi-Fi Analyzer (melihat jaringan Wi-Fi yang saluran atau lebar kanalnya tumpang tindih, plus saran saluran; macOS, Windows, Android), My Server List, Recent Tasks, dan asisten AI opsional dengan kunci API milik pengguna sendiri (BYOK: OpenAI, Anthropic, Gemini, Grok, atau server kompatibel OpenAI seperti Ollama, 9Router, dan OmniRoute) yang bisa menjalankan perintah langsung di terminal SSH (terlihat, perintah hanya-baca otomatis, lainnya dengan persetujuan), serta menjadi asisten DevOps di layar Asisten AI: mengelola Daftar Server lewat prompt dan menjalankan satu perintah di banyak server sekaligus per grup, tag, atau nama (mis. cek dan pasang update apt di semua server grup Proxmox) memakai kredensial SSH tersimpan. Lihat [PRD.md](PRD.md) untuk lingkup produk dan [docs/ipc.md](docs/ipc.md) untuk kontrak UI dan backend. Rilis: [desktop](docs/release.md), [Android dan iOS](docs/release-mobile.md), [bahan halaman toko](docs/store-listing.md).
 
 ## Pasang
 
@@ -50,6 +50,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 (cd app && bun run build)          # vue-tsc + vite build
+(cd app && bun test)               # test unit UI
 ```
 
 CI (`.github/workflows/ci.yml`) menjalankan semuanya di Linux, plus clippy dan test `netkit` di Windows.

@@ -56,7 +56,10 @@ function start() {
 }
 
 useToolQuery('lanscan', {
-  onPrefill() {},
+  // From the subnet calculator; the user still starts the scan.
+  onPrefill(_host, _port, extra) {
+    if (extra.cidr && isCidr(extra.cidr)) cidr.value = extra.cidr
+  },
   onRerun(params) {
     cidr.value = params.cidr ?? ''
     opts.timeoutMs = params.timeoutMs
